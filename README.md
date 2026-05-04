@@ -1,4 +1,4 @@
-# 🚗⚡ EV Path Planner - Hệ thống Tìm Đường Tối Ưu Cho Xe Ô tô Điện (VinFast)
+# 🚗⚡ VoltRoute - Hệ thống Tìm Đường Tối Ưu Cho Xe Ô tô Điện (VinFast)
 
 Ứng dụng tìm kiếm lộ trình thông minh cho xe ô tô điện tại Việt Nam sử dụng thuật toán **A* (A-Star)** kết hợp với trạm sạc xe điện, trạm thu phí đường bộ và dữ liệu độ cao địa hình.
 
@@ -33,8 +33,8 @@
 
 ### 1️⃣ Clone mã nguồn dự án:
 ```powershell
-git clone https://github.com/MinhTan210905/DeTaiXeDien.git
-cd DeTaiXeDien
+git clone https://github.com/MinhTan210905/VoltRoute.git
+cd VoltRoute
 ```
 
 ### 2️⃣ Cài đặt các thư viện Python:
@@ -54,7 +54,7 @@ streamlit run main.py
 ## 📊 Cấu Trúc Thư Mục Dự Án
 
 ```text
-DeTaiXeDien/
+VoltRoute/
 ├── main.py              # File chạy chính của ứng dụng Streamlit
 ├── CaoToc.json          # Dữ liệu đường cao tốc
 ├── Tram_Sac_EV.xlsx     # Dữ liệu trạm sạc xe điện
