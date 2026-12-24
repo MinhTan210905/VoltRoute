@@ -105,10 +105,10 @@ class PlaceTest(unittest.TestCase):
             return {"geometry": {"coordinates": [lon, 10.75]}, "properties": {"name": name, "city": "Thành phố Hồ Chí Minh", **more}}
         rows = {"features": [spot("Cửa hàng An Phước", 106.67, osm_key="shop", housenumber="123", street="Nguyễn Văn Trỗi"),
                              spot("Cầu Nguyễn Văn Cừ", 106.685, osm_key="man_made"), spot("Nguyễn Văn Cừ", 106.684, osm_key="highway")]}
-        rows["features"][0]["properties"]["housenumber"] = "125"
         asked = []
         found = places.find_places("123 nguyễn văn cừ q5", lambda url, params: asked.append(params) or rows)
         self.assertEqual((found[0]["name"], found[0]["detail"]), ("Nguyễn Văn Cừ", "Chưa có số 123, chỉ tới đường. TP.HCM"))
+        self.assertNotIn("Cửa hàng An Phước", [p["name"] for p in found])     # đúng số 123 nhưng khác đường
         self.assertEqual([a["q"] for a in asked], ["123 nguyễn văn cừ", "nguyễn văn cừ"])
         west, south, east, north = map(float, asked[0]["bbox"].split(","))
         self.assertTrue(west < 106.684 < east and south < 10.757 < north)
@@ -129,6 +129,13 @@ class PlaceTest(unittest.TestCase):
         self.assertEqual(find("đại học sư phạm", spot("Đại học Sư phạm Hà Nội", 21.0, "amenity"), spot("Đại học Sư phạm TP.HCM", 10.76, "amenity"))[0],
                          "Đại học Sư phạm TP.HCM")
         self.assertEqual(find("vung tau", spot("Quán Vũng Tàu", 10.8, "amenity"), spot("Vũng Tàu", 10.35, "place"))[0], "Vũng Tàu")
+
+    def test_lake_known_by_another_name(self):
+        def spot(name, lat, key, value):
+            return {"geometry": {"coordinates": [106.7, lat]}, "properties": {"name": name, "osm_key": key, "osm_value": value}}
+        rows = {"features": [spot("Hồ Hoàn Kiếm", 21.03, "natural", "water"), spot("Bún Chả Hồ Gươm", 10.77, "amenity", "restaurant"),
+                             spot("Hồ Gươm Plaza", 20.98, "building", "yes")]}
+        self.assertEqual(places.find_places("hồ gươm", lambda url, params: rows, near=(10.8, 106.7))[0]["name"], "Hồ Hoàn Kiếm")
 
     def test_near(self):
         asked = []

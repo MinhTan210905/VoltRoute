@@ -35,6 +35,7 @@ DISTRICT_DEG = 0.07                                     # khoảng 7 km mỗi ph
 
 HOUSE = re.compile(r"^(?:số\s+)?(\d+[a-z]?(?:/\d+[a-z]?)*)\s+(?!tháng|thang)(?=\D)", re.I)
 CITY = "Thành phố Hồ Chí Minh"
+EATERIES = ("restaurant", "cafe", "fast_food", "bar", "pub")
 
 _turn, _last = threading.Lock(), [0.0]
 
@@ -99,7 +100,7 @@ def from_photon(data):
         street = " ".join(filter(None, (p.get("housenumber"), p.get("street"))))
         area = [street, *(p.get(k) for k in ("locality", "district", "city", "county", "state"))]
         yield {"name": p.get("name") or street, "area": area, "lat": lat, "lon": lon, "house": (p.get("housenumber") or "").lower(),
-               "key": p.get("osm_key"), "wide": p.get("type") in ("state", "county", "country")}
+               "street": p.get("street") or "", "key": "shop" if p.get("osm_value") in EATERIES else p.get("osm_key"), "wide": p.get("type") in ("state", "county", "country")}
 
 
 def from_nominatim(data):
@@ -110,7 +111,8 @@ def from_nominatim(data):
             house = parts[0].lower()
             parts[:2] = [" ".join(parts[:2])]
         area = [x for x in parts[1:] if x != "Việt Nam" and not x.isdigit()]
-        yield {"name": parts[0], "area": area, "lat": float(r["lat"]), "lon": float(r["lon"]), "house": house, "key": None, "wide": False}
+        yield {"name": parts[0], "area": area, "lat": float(r["lat"]), "lon": float(r["lon"]), "house": house,
+               "street": parts[0] if house else "", "key": None, "wide": False}
 
 
 def rank(rows, text, near=None):
@@ -119,19 +121,28 @@ def rank(rows, text, near=None):
 
     def points(row):
         name, area = words(row["name"]), words(" ".join(filter(None, row["area"])))
-        hit = sum(1.0 if w in name else 0.8 if w in area else 0.0 for w in asked[:-1])
+        # Hồ, núi, bãi biển thiếu chữ thường là do khớp qua tên gọi khác, ví dụ Hồ Gươm là Hồ Hoàn Kiếm
+        nature = row["key"] == "natural"
+        miss = 1.0 if nature else 0.0
+        hit = sum(1.0 if w in name else 0.8 if w in area else miss for w in asked[:-1])
         if asked:      # chữ cuối có thể còn đang gõ dở
             last = asked[-1]
-            hit += 1.0 if any(w.startswith(last) for w in name) else 0.8 if any(w.startswith(last) for w in area) else 0.0
+            hit += 1.0 if any(w.startswith(last) for w in name) else 0.8 if any(w.startswith(last) for w in area) else miss
         good = hit / max(len(asked), 1) - min(0.25, 0.02 * max(0, len(name) - len(asked)))
         if name == asked:
             good += 0.2
-        if row["key"] == "place":                      # thành phố, thị trấn, làng
+        if row["key"] == "place" or nature:            # thành phố, thị trấn, làng, thắng cảnh
             good += 0.1
         if near and abs(row["lat"] - near[0]) < NEAR_DEG and abs(row["lon"] - near[1]) < NEAR_DEG:
             good += 0.12
         return good - (0.15 if row["key"] == "shop" else 0) - (0.2 if row["wide"] else 0)
     return sorted(rows, key=lambda row: -round(points(row), 2))
+
+
+def on_street(row, text):
+    """Địa chỉ này có nằm đúng con đường người dùng gõ không, vì máy chủ hay trả về đường có tên gần giống."""
+    street = set(words(row["street"])) - {"duong", "pho"}
+    return bool(street) and street <= set(words(text))
 
 
 def tidy(rows, note=""):
@@ -144,7 +155,8 @@ def tidy(rows, note=""):
         # Một nơi thường có nhiều điểm trong dữ liệu (cổng, tòa nhà, cả khu), chỉ giữ điểm khớp nhất
         if any(plain(p["name"]) == plain(name) and abs(p["lat"] - lat) < 0.01 and abs(p["lon"] - lon) < 0.01 for p in places):
             continue
-        area = [x for x in dict.fromkeys(filter(None, row["area"])) if x != name and not re.match(r"Khu phố \d", x)]
+        area = {plain(x): x for x in reversed(list(filter(None, row["area"])))}     # "Bắc Ninh, Bac Ninh" chỉ giữ một
+        area = [x for x in reversed(area.values()) if x != name and not re.match(r"Khu phố \d", x)]
         detail = ", ".join(area[:4]).replace(CITY, "TP.HCM")
         places.append({"name": name, "detail": ". ".join(filter(None, (note, detail))), "lat": round(lat, 6), "lon": round(lon, 6)})
     return places
@@ -187,6 +199,8 @@ def find_places(text, fetch, final=False, near=None):
         return ask(PHOTON_URL, params, from_photon)
 
     rows = photon(query, center) or (photon(query) if center and not down[0] else [])
+    if house:
+        rows = [r for r in rows if r["house"] != house or on_street(r, query)]
     exact = [r for r in rows if house and r["house"] == house]
     found = tidy(rank(exact, query, near))
     # Đặt NOMINATIM=0 trong biến môi trường để tắt nguồn dự phòng mà không phải sửa code
@@ -194,7 +208,7 @@ def find_places(text, fetch, final=False, near=None):
         wait_turn()
         spare = ask(NOMINATIM_URL, {"q": text, "format": "jsonv2", "countrycodes": "vn", "limit": 5, "accept-language": "vi"},
                     from_nominatim)
-        found = tidy(rank([r for r in spare if not house or r["house"] == house], query, near))
+        found = tidy(rank([r for r in spare if not house or r["house"] == house and on_street(r, query)], query, near))
     if house and not found:
         # Dữ liệu chưa có số nhà này thì chỉ tới đúng con đường, và nói rõ như vậy
         street = HOUSE.sub("", query)
