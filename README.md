@@ -6,15 +6,16 @@
 
 ## 🌟 Tính Năng Nổi Bật
 
-- 🧮 **Thuật toán A* Tối Ưu**: Tìm đường đi ngắn nhất hoặc tối ưu dựa trên 4 chế độ:
+- 🧱 **Tìm trạm theo khối**: Xe chạy dọc tuyến tới khi pin còn khoảng 40% (chỉnh được) mới tìm trạm trong đoạn đường từ đó đến ngưỡng an toàn, không dò từng trạm trên cả nước.
+- 🧮 **Thuật toán A\***: Chọn trạm qua các khối theo 4 chế độ:
   - **TIME**: Tối ưu thời gian di chuyển (Phút).
   - **DIST**: Tối ưu khoảng cách di chuyển (Km).
   - **COST**: Tối ưu chi phí (Tiền sạc + Tiền BOT).
   - **MIN_CHARGES**: Tối thiểu hóa số lần phải dừng lại sạc pin.
-- ⚡ **Quản Lý Trạm Sạc Thông Minh**: Bản đồ trạm sạc khắp cả nước với công suất sạc cụ thể (AC, DC, DC Super) và tự động tính toán thời gian sạc pin cần thiết dựa trên mức pin mục tiêu.
-- 🚧 **Tránh Trạm Thu Phí & Cao Tốc**: Cho phép tùy chọn tránh trạm thu phí (BOT) và tránh đường cao tốc.
+- ⚡ **Quản Lý Trạm Sạc Thông Minh**: Bản đồ trạm sạc VinFast khắp cả nước, phân loại theo công suất (AC, DC, DC Super) và tự động tính toán thời gian sạc pin cần thiết dựa trên mức pin mục tiêu.
+- 🚧 **Tránh Trạm Thu Phí & Cao Tốc**: Gửi yêu cầu tránh trạm thu phí (BOT) và cao tốc tới máy chủ bản đồ. Nếu máy chủ không hỗ trợ, ứng dụng sẽ báo.
 - 🎯 **Thêm Điểm Dừng (Waypoints)**: Linh hoạt thêm các địa điểm mong muốn dọc theo tuyến đường.
-- 🗺️ **Bản Đồ Trực Quan & Sống Động**: Giao diện bản đồ Folium tích hợp OSRM API để hiển thị đường đi chính xác từng mét.
+- 🗺️ **Bản Đồ Trực Quan & Sống Động**: Giao diện bản đồ Folium, đường đi và số km lấy từ OSRM API. Khi mất kết nối, ứng dụng vẽ tuyến ước tính bằng nét đứt.
 
 ---
 
@@ -23,8 +24,8 @@
 - **Python** (Phiên bản 3.8+)
 - **Streamlit**: Xây dựng giao diện web mượt mà, phản hồi nhanh.
 - **Folium**: Hiển thị bản đồ tương tác và lộ trình di chuyển.
-- **Scipy & NumPy**: Xử lý không gian tọa độ (KDTree) để tìm trạm sạc gần nhất nhanh chóng.
-- **Pandas**: Quản lý và xử lý dữ liệu trạm sạc/thu phí từ file Excel và Parquet.
+- **NumPy**: Chia trạm vào lưới khối và tính khoảng cách tới tuyến đường.
+- **Pandas**: Đọc dữ liệu trạm thu phí và trạm sạc từ file Excel.
 - **OSRM API**: Tìm đường trên mạng lưới giao thông thực tế.
 
 ---
@@ -39,7 +40,7 @@ cd VoltRoute
 
 ### 2️⃣ Cài đặt các thư viện Python:
 ```powershell
-pip install streamlit folium pandas numpy openpyxl scipy requests
+pip install streamlit folium pandas numpy openpyxl requests
 ```
 
 ### 3️⃣ Khởi chạy ứng dụng:
@@ -55,13 +56,58 @@ streamlit run main.py
 
 ```text
 VoltRoute/
-├── main.py              # File chạy chính của ứng dụng Streamlit
-├── CaoToc.json          # Dữ liệu đường cao tốc
-├── Tram_Sac_EV.xlsx     # Dữ liệu trạm sạc xe điện
-├── Tram_Thu_Phi.xlsx    # Dữ liệu trạm thu phí
-├── Trạm sạc.json        # Dữ liệu bổ sung các trạm sạc
-├── cache_ev/            # Thư mục lưu dữ liệu cache để tăng tốc ứng dụng
-└── README.md            # Tài liệu hướng dẫn dự án
+├── main.py                    # Giao diện Streamlit và bản đồ
+├── routing.py                 # Tìm lộ trình theo khối trạm sạc
+├── test_routing.py            # Kiểm thử (python -m unittest test_routing)
+├── cap_nhat_tram_sac.py       # Làm mới "Trạm sạc.json"
+├── Trạm sạc.json              # Dữ liệu trạm sạc mà ứng dụng dùng
+├── tram_nghi_sai_vi_tri.csv   # Trạm có tọa độ không khớp địa chỉ, đã loại khỏi lộ trình
+├── Tram_Sac_EV.xlsx           # Dữ liệu gốc từ app Trạm Sạc EV (11/2025), giờ chỉ dùng để lấy công suất
+├── Tram_Thu_Phi.xlsx          # Dữ liệu trạm thu phí
+├── TramThuPhi.json, CaoToc.json  # Dữ liệu trạm thu phí và cao tốc từ OpenStreetMap (chưa dùng)
+└── README.md
+```
+
+---
+
+## 🧱 Cách Tìm Đường
+
+1. Lấy một tuyến đường chính đi qua điểm đi, các điểm dừng và điểm đến.
+2. Tính pin tụt dần theo từng km trên tuyến. Đoạn đường mà pin còn từ mức "bắt đầu tìm trạm" (40%) xuống ngưỡng an toàn (20%) là một khối.
+3. A* chọn trạm qua từng khối. Mỗi khối chỉ giữ 12 trạm tốt nhất theo chế độ đang chọn, ưu tiên trạm từ 20 kW trở lên và nằm cách tuyến dưới 5 km. Khối nào không có trạm phù hợp thì tìm lùi lại hoặc nới rộng ra.
+4. Hỏi lại số km thật đi qua đúng các trạm đã chọn rồi tính lại pin. Nếu có chặng tụt dưới ngưỡng an toàn thì chừa thêm pin và chọn lại.
+
+Bản trước cho xe đi từng bước qua 12 trạm gần nhất, nên trong thành phố dày trạm phải xét tới hàng trăm nghìn trạng thái.
+
+Thời gian tìm đường, không tính thời gian chờ mạng (VF e34, pin 80%, ngưỡng an toàn 20%, chế độ thời gian nhanh nhất, cùng một máy, 24/12/2026):
+
+| Lộ trình | Bản trước | Bản này | Số lần sạc (trước → nay) |
+|---|---|---|---|
+| Hà Nội → Hạ Long | 0,3 giây | 0,01 giây | 0 → 1 |
+| TP.HCM → Cần Thơ | 1,2 giây | 0,01 giây | 1 → 1 |
+| TP.HCM → Đà Lạt | 2,0 giây | 0,01 giây | 1 → 2 |
+| Hà Nội → Sa Pa | 1,6 giây | 0,02 giây | 1 → 2 |
+| TP.HCM → Đà Nẵng | 20,8 giây | 0,05 giây | 6 → 5 |
+| TP.HCM → Nha Trang | 87,5 giây | 0,02 giây | 5 → 2 |
+| TP.HCM → Hà Nội | 52,1 giây | 0,16 giây | 11 → 12 |
+| TP.HCM → Đà Lạt → Đà Nẵng | không tìm ra | 0,05 giây | – → 6 |
+
+Bản trước tính theo đường chim bay và cho phép tới đích khi pin chỉ còn 5%, bản này tính theo đường bộ và giữ trên ngưỡng an toàn tới tận đích, nên một số chuyến có thêm lần sạc. Phép đo này chạy lúc không có máy chủ bản đồ, km đường bộ là ước tính.
+
+---
+
+## 📍 Dữ Liệu Trạm Sạc
+
+- **Vị trí và trạng thái:** bản chụp ngày 24/12/2026 từ trang tìm trạm sạc của VinFast, lấy qua [lahoanglong/chang-public](https://github.com/lahoanglong/chang-public). Có 25.250 trạm, trong đó 18.064 trạm công cộng đang hoạt động được đưa vào tìm đường.
+- **Công suất:** lấy từ dữ liệu cũ của dự án, ghép theo tọa độ. Trong 18.064 trạm đó có 9.775 trạm, phần lớn mới mở, chưa rõ công suất. Ứng dụng coi chúng như trạm 11 kW và chỉ dùng khi không có trạm nào khác.
+- **Vị trí nghi sai:** 272 trạm có tọa độ nằm cách xa tỉnh ghi trong địa chỉ (trên 30 km) hoặc ngoài Việt Nam đã bị loại. Cách kiểm này không phát hiện được trạm lệch trong cùng một tỉnh.
+- **Trạm thu phí:** tọa độ và giá trong `Tram_Thu_Phi.xlsx` vẫn là số cũ. Tọa độ chỉ chính xác cỡ vài km nên phí đường là con số tham khảo.
+
+Để làm mới dữ liệu:
+
+```powershell
+git clone --depth 1 https://github.com/lahoanglong/chang-public ../chang-public
+python cap_nhat_tram_sac.py ../chang-public/data
 ```
 
 ---
