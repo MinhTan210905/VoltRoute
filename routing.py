@@ -493,8 +493,8 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, elevat
                 steps = build_steps(grid, track, plan, points, veh, prefs, through["legs"])
             result = {"steps": steps, "emergency": safe < prefs["safe"], "real_road": bool(through),
                       "not_avoided": (through or base or {}).get("not_avoided", []),
-                      "line": [p for ln in through["lines"] for p in ln] if through else
-                              [p for ln in lines for p in ln]}
+                      # Có đường thật thì mỗi phần tử ứng với một chặng trong steps
+                      "lines": through["lines"] if through else lines}
             missing = missing_pct(steps, safe)
             if missing <= 0.5:
                 break
@@ -505,7 +505,7 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, elevat
     if result is None:
         return None
 
-    line = result["line"]
+    line = [p for part in result["lines"] for p in part]
     total_km = sum(s["drive_km"] for s in result["steps"])
     result["tolls"] = [{"km": km, "name": t["name"], "price": t["p1"] if veh.get("toll_class", 1) == 1 else t["p2"]}
                        for km, t in tolls_on(Track([line], [max(total_km, 0.1)], veh), tolls)]

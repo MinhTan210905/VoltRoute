@@ -15,7 +15,7 @@
 - ⚡ **Quản Lý Trạm Sạc Thông Minh**: Bản đồ trạm sạc VinFast khắp cả nước, phân loại theo công suất (AC, DC, DC Super) và tự động tính toán thời gian sạc pin cần thiết dựa trên mức pin mục tiêu.
 - 🚧 **Tránh Trạm Thu Phí & Cao Tốc**: Gửi yêu cầu tránh trạm thu phí (BOT) và cao tốc tới máy chủ bản đồ. Nếu máy chủ không hỗ trợ, ứng dụng sẽ báo.
 - 🎯 **Thêm Điểm Dừng (Waypoints)**: Linh hoạt thêm các địa điểm mong muốn dọc theo tuyến đường.
-- 🗺️ **Bản Đồ Trực Quan & Sống Động**: Giao diện bản đồ Folium, đường đi và số km lấy từ OSRM API. Khi mất kết nối, ứng dụng vẽ tuyến ước tính bằng nét đứt.
+- 🗺️ **Bản Đồ và Lịch Trình**: Tuyến tô vàng ở đoạn cần tìm trạm, trạm dừng sạc là cột mốc đánh số, kèm biểu đồ pin dọc đường. Đường đi và số km lấy từ OSRM API, khi mất kết nối thì vẽ tuyến ước tính bằng nét đứt.
 
 ---
 
@@ -23,7 +23,7 @@
 
 - **Python** (Phiên bản 3.8+)
 - **Streamlit**: Xây dựng giao diện web mượt mà, phản hồi nhanh.
-- **Folium**: Hiển thị bản đồ tương tác và lộ trình di chuyển.
+- **MapLibre GL JS**: Bản đồ tương tác, nền [OpenFreeMap](https://openfreemap.org) (dữ liệu OpenStreetMap, không cần API key).
 - **NumPy**: Chia trạm vào lưới khối và tính khoảng cách tới tuyến đường.
 - **Pandas**: Đọc dữ liệu trạm thu phí và trạm sạc từ file Excel.
 - **OSRM API**: Tìm đường trên mạng lưới giao thông thực tế.
@@ -40,7 +40,7 @@ cd VoltRoute
 
 ### 2️⃣ Cài đặt các thư viện Python:
 ```powershell
-pip install streamlit folium pandas numpy openpyxl requests
+pip install streamlit pandas numpy openpyxl requests
 ```
 
 ### 3️⃣ Khởi chạy ứng dụng:
@@ -56,7 +56,9 @@ streamlit run main.py
 
 ```text
 VoltRoute/
-├── main.py                    # Giao diện Streamlit và bản đồ
+├── main.py                    # Ứng dụng Streamlit: biểu mẫu, dữ liệu, gọi máy chủ bản đồ
+├── view.py, view.html         # Bản đồ, biểu đồ pin và lịch trình
+├── .streamlit/config.toml     # Màu giao diện
 ├── routing.py                 # Tìm lộ trình theo khối trạm sạc
 ├── test_routing.py            # Kiểm thử (python -m unittest test_routing)
 ├── cap_nhat_tram_sac.py       # Làm mới "Trạm sạc.json"

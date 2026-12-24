@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+:root {
+  --ink: #1b2623; --soft: #586762; --line: #dce3e0; --paper: #ffffff; --ground: #f2f5f3;
+  --road: #0b6b4c; --stone: #c4262e; --low: #dd9408; --visit: #2262a5;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 400 14px/1.5 "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--ground); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--road); outline-offset: 2px; }
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 372px; height: 100vh; min-height: 560px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.left { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; }
+.mapbox { position: relative; min-height: 300px; background: #e9eeeb; }
+#map { position: absolute; inset: 0; }
+.maplibregl-map { font: inherit; }
+.maplibregl-popup-content { border-radius: 8px; padding: 10px 14px; box-shadow: 0 2px 10px rgba(20, 40, 34, .18); }
+.maplibregl-popup-content b { display: block; font-weight: 600; max-width: 220px; }
+.maplibregl-popup-content span { color: var(--soft); }
+.toggle { position: absolute; left: 12px; top: 12px; z-index: 2; display: flex; align-items: center; gap: 8px;
+  padding: 7px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; cursor: pointer; }
+.toggle input { accent-color: var(--road); margin: 0; width: 15px; height: 15px; }
+.mapfail { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--soft); }
+
+.pin { width: 28px; height: 36px; padding: 0; border: 0; background: none; cursor: pointer; }
+.pin svg, .stone svg { display: block; width: 100%; height: 100%; }
+.pin.on { z-index: 3; }
+.pin.on svg { transform: scale(1.25); transform-origin: 50% 100%; }
+
+.battery { border-top: 1px solid var(--line); padding: 10px 16px 8px; }
+.battery h2 { margin: 0; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; gap: 12px; }
+.battery h2 span { font-weight: 400; color: var(--soft); }
+#chart { display: block; width: 100%; height: 128px; touch-action: none; }
+#chart text { font-size: 11px; fill: var(--soft); }
+
+.side { border-left: 1px solid var(--line); overflow-y: auto; min-width: 0; }
+.head { padding: 20px 20px 16px; border-bottom: 1px solid var(--line); }
+.head h1 { margin: 0 0 10px; font-size: 15px; font-weight: 600; line-height: 1.4; }
+.big { font-size: 32px; font-weight: 700; line-height: 1.15; letter-spacing: -.02em; }
+.split { margin: 4px 0 0; color: var(--soft); }
+.facts { display: grid; grid-template-columns: auto auto 1fr; gap: 0 24px; margin: 16px 0 0; }
+.facts dt { font-size: 12px; color: var(--soft); white-space: nowrap; }
+.facts dd { margin: 0; font-size: 16px; font-weight: 600; white-space: nowrap; }
+.note { margin: 12px 0 0; padding: 9px 12px; background: #fdf4e0; border-radius: 6px; font-size: 13px; }
+
+.trip { list-style: none; margin: 0; padding: 16px 20px 24px; }
+.trip li { position: relative; padding-left: 44px; }
+.trip li::before { content: ""; position: absolute; left: 13px; top: 0; bottom: 0; width: 3px; background: var(--road); }
+.trip li:first-child::before { top: 18px; }
+.trip li:last-child::before { bottom: auto; height: 18px; }
+.stone { position: absolute; z-index: 1; left: 0; top: 0; width: 28px; height: 36px; background: var(--paper); }
+.stop { display: block; width: calc(100% + 16px); text-align: left; padding: 6px 8px 10px; margin: 0 -8px; border: 0; border-radius: 8px;
+  background: none; cursor: pointer; }
+.stop:hover, .stop.on { background: var(--ground); }
+.stop b { display: block; font-weight: 600; line-height: 1.35; }
+.stop small { display: block; font-size: 13px; color: var(--soft); }
+.gauge { position: relative; height: 8px; margin: 8px 0 5px; background: var(--line); border-radius: 2px; }
+.gauge i { position: absolute; top: 0; bottom: 0; left: 0; background: var(--low); border-radius: 2px 0 0 2px; }
+.gauge i + i { background: var(--road); border-radius: 0 2px 2px 0; }
+.row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.trip .leg { padding-top: 8px; padding-bottom: 14px; font-size: 13px; color: var(--soft); }
+.leg div { display: flex; justify-content: space-between; gap: 12px; }
+.row span + span, .leg span + span { white-space: nowrap; }
+
+.intro { padding: 20px; }
+.intro p { margin: 0 0 20px; color: var(--soft); }
+.kinds { list-style: none; margin: 0; padding: 0; }
+.kinds li { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.kinds i { width: 11px; height: 11px; border-radius: 50%; flex: none; }
+.kinds b { margin-left: auto; font-weight: 600; }
+
+@media (max-width: 860px) {
+  .app { grid-template-columns: 1fr; height: auto; }
+  .left { grid-template-rows: 420px auto; }
+  .side { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="left">
+    <div class="mapbox"><div id="map"></div></div>
+    <section class="battery" id="battery" hidden>
+      <h2>Pin dọc đường <span id="reading"></span></h2>
+      <svg id="chart" role="img"></svg>
+    </section>
+  </div>
+  <aside class="side" id="side"></aside>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+const D = __DATA__;
+const isRoute = D.mode === 'route';
+const KINDS = [
+  ['DC_SUPER', 'Sạc siêu nhanh, từ 150 kW', '#0b6b4c'],
+  ['DC', 'Sạc nhanh, 22 đến dưới 150 kW', '#3fa37d'],
+  ['AC', 'Sạc chậm, dưới 22 kW', '#8fbfac'],
+  ['UNKNOWN', 'Chưa rõ công suất', '#b4bcb9'],
+];
+const CAP = { start: '#0b6b4c', charge: '#c4262e', waypoint: '#2262a5', end: '#1b2623' };
+
+/* ---------- tiện ích ---------- */
+const $ = id => document.getElementById(id);
+const num = (x, d = 0) => x.toLocaleString('vi-VN', { maximumFractionDigits: d });
+const money = x => num(Math.round(x)) + ' đ';
+function duration(min) {
+  const m = Math.round(min), h = Math.floor(m / 60);
+  return h ? h + ' giờ' + (m % 60 ? ' ' + (m % 60) + ' phút' : '') : m + ' phút';
+}
+function el(tag, attrs = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === 'onclick' ? node.onclick = v : node.setAttribute(k, v);
+  node.append(...kids);
+  return node;
+}
+function svg(tag, attrs, parent, text) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+/* Cột mốc cây số: thân trắng, đầu sơn màu */
+function stone(kind, label) {
+  const s = svg('svg', { viewBox: '0 0 28 36', 'aria-hidden': 'true' });
+  svg('path', { d: 'M3 34V13a11 11 0 0 1 22 0v21z', fill: '#fff' }, s);
+  svg('path', { d: 'M3 16v-3a11 11 0 0 1 22 0v3z', fill: CAP[kind] }, s);
+  svg('path', { d: 'M3 34V13a11 11 0 0 1 22 0v21z', fill: 'none', stroke: '#1b2623', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }, s);
+  svg('text', { x: 14, y: 29, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: '#1b2623' }, s, label);
+  return s;
+}
+
+/* ---------- tuyến đường: đổi km <-> vị trí <-> pin ---------- */
+let path = [], profile = [], stops = [];
+if (isRoute) {
+  let n = 0;
+  stops = D.steps.map((s, i) => ({ ...s, i, label: s.kind === 'start' ? 'A' : s.kind === 'end' ? 'B' : s.kind === 'charge' ? String(++n) : '•' }));
+  const cosLat = Math.cos(16 * Math.PI / 180);
+  const measure = (pts, from, to) => {
+    const d = [0];
+    for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot((pts[i][0] - pts[i - 1][0]) * cosLat, pts[i][1] - pts[i - 1][1]));
+    const all = d[d.length - 1] || 1;
+    pts.forEach((p, i) => {
+      // Chèn thêm điểm để không đoạn nào dài quá 3 km, nhờ đó chỗ đổi màu nằm đúng mức pin
+      const q = pts[i - 1] || p, a = i ? d[i - 1] : 0, n = Math.max(1, Math.ceil((to - from) * (d[i] - a) / all / 3));
+      for (let k = 1; k <= n; k++) path.push({ c: [q[0] + (p[0] - q[0]) * k / n, q[1] + (p[1] - q[1]) * k / n], km: from + (to - from) * (a + (d[i] - a) * k / n) / all });
+    });
+  };
+  // Có đường thật thì mỗi chặng một đoạn, km khớp đúng từng trạm
+  if (D.lines.length === stops.length - 1) D.lines.forEach((ln, i) => measure(ln, stops[i].km, stops[i + 1].km));
+  else measure(D.lines.flat(), 0, D.km);
+  for (const s of stops) {
+    profile.push({ km: s.km, bat: s.arrive });
+    if (s.kind === 'charge') profile.push({ km: s.km, bat: s.charge_to });
+  }
+}
+function between(list, km, pick) {
+  let lo = 0, hi = list.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; list[mid].km <= km ? lo = mid : hi = mid; }
+  const a = list[lo], b = list[hi], t = b.km > a.km ? Math.min(1, Math.max(0, (km - a.km) / (b.km - a.km))) : 0;
+  return pick(a, b, t);
+}
+const batteryAt = km => between(profile, km, (a, b, t) => a.bat + (b.bat - a.bat) * t);
+const placeAt = km => between(path, km, (a, b, t) => [a.c[0] + (b.c[0] - a.c[0]) * t, a.c[1] + (b.c[1] - a.c[1]) * t]);
+
+/* ---------- bản đồ ---------- */
+let map, cursor;
+const pins = [];
+const features = rows => ({
+  type: 'FeatureCollection',
+  features: rows.map(r => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [r[0], r[1]] }, properties: { kw: r[2], name: r[3] } })),
+});
+const KW_COLOR = ['case', ['==', ['get', 'kw'], 0], KINDS[3][2], ['>=', ['get', 'kw'], 150], KINDS[0][2], ['>=', ['get', 'kw'], 22], KINDS[1][2], KINDS[2][2]];
+const RASTER = {
+  version: 8,
+  sources: { osm: { type: 'raster', tileSize: 256, maxzoom: 19, tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], attribution: '© OpenStreetMap' } },
+  layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.85, 'raster-opacity': 0.55 } }],
+};
+async function baseStyle() {
+  // Nền nhạt của OpenFreeMap (không cần key). Nhãn chỉ giữ tên tiếng Việt hoặc chữ Latin.
+  try {
+    const r = await fetch('https://tiles.openfreemap.org/styles/positron', { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error(r.status);
+    const style = await r.json();
+    for (const layer of style.layers) {
+      const text = layer.layout && layer.layout['text-field'];
+      if (text && JSON.stringify(text).includes('name')) layer.layout['text-field'] = ['coalesce', ['get', 'name:vi'], ['get', 'name:latin'], ''];
+    }
+    return style;
+  } catch (e) { return RASTER; }
+}
+function popup(lngLat, title, line) {
+  new maplibregl.Popup({ offset: 12, closeButton: false, maxWidth: '260px' }).setLngLat(lngLat)
+    .setDOMContent(el('div', {}, el('b', {}, title), el('span', {}, line))).addTo(map);
+}
+function routeParts() {
+  // Tách tuyến thành đoạn còn nhiều pin và đoạn cần tìm trạm để tô hai màu
+  const parts = [];
+  for (const p of path) {
+    const low = batteryAt(p.km) <= D.search_from;
+    let last = parts[parts.length - 1];
+    if (!last || last.low !== low) {
+      const joint = last && last.c[last.c.length - 1];
+      last = { low, c: joint ? [joint] : [] };
+      parts.push(last);
+    }
+    last.c.push(p.c);
+  }
+  return {
+    type: 'FeatureCollection',
+    features: parts.filter(p => p.c.length > 1).map(p => ({ type: 'Feature', properties: { low: p.low }, geometry: { type: 'LineString', coordinates: p.c } })),
+  };
+}
+function bounds() {
+  const b = new maplibregl.LngLatBounds();
+  (isRoute ? path.map(p => p.c) : [[102.6, 8.5], [109.5, 23.3]]).forEach(c => b.extend(c));
+  return b;
+}
+function addLayers() {
+  map.addSource('stations', { type: 'geojson', data: features(D.stations) });
+  if (isRoute) {
+    map.addSource('route', { type: 'geojson', data: routeParts() });
+    const shape = { 'line-cap': 'round', 'line-join': 'round' };
+    map.addLayer({ id: 'route-edge', type: 'line', source: 'route', layout: shape, paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 6, 12, 11] } });
+    const paint = { 'line-color': ['case', ['get', 'low'], '#dd9408', '#0b6b4c'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 3.5, 12, 7] };
+    if (!D.real_road) paint['line-dasharray'] = [1.5, 1.8];
+    map.addLayer({ id: 'route', type: 'line', source: 'route', layout: shape, paint });
+  }
+  map.addLayer({
+    id: 'stations', type: 'circle', source: 'stations', layout: { visibility: isRoute ? 'none' : 'visible' },
+    paint: {
+      'circle-color': KW_COLOR,
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, isRoute ? 2.5 : 1.4, 9, 3.5, 13, 7],
+      'circle-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 10, 0.9],
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0, 11, 1.2],
+    },
+  });
+  map.on('click', 'stations', e => {
+    const f = e.features[0];
+    popup(f.geometry.coordinates, f.properties.name, f.properties.kw ? num(f.properties.kw) + ' kW' : 'Chưa rõ công suất');
+  });
+  map.on('mouseenter', 'stations', () => map.getCanvas().style.cursor = 'pointer');
+  map.on('mouseleave', 'stations', () => map.getCanvas().style.cursor = '');
+}
+function addPins() {
+  for (const s of stops) {
+    const b = el('button', { class: 'pin', type: 'button', 'aria-label': s.name, onclick: e => { e.stopPropagation(); choose(s.i, false); } }, stone(s.kind, s.label));
+    pins[s.i] = b;
+    new maplibregl.Marker({ element: b, anchor: 'bottom' }).setLngLat([s.lon, s.lat]).addTo(map);
+  }
+  cursor = new maplibregl.Marker({ color: '#1b2623', scale: 0.6 });
+}
+async function startMap() {
+  const fail = text => $('map').replaceWith(el('div', { class: 'mapfail' }, text));
+  if (!window.maplibregl) return fail('Chưa tải được bản đồ. Kiểm tra kết nối mạng rồi tải lại trang.');
+  try {
+    map = new maplibregl.Map({ container: 'map', style: await baseStyle(), bounds: bounds(), fitBoundsOptions: { padding: isRoute ? 48 : 16 }, dragRotate: false, attributionControl: { compact: true } });
+  } catch (e) { return fail('Trình duyệt này không hiện được bản đồ. Lịch trình bên cạnh vẫn dùng được.'); }
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  if (isRoute) {
+    addPins();
+    const box = el('input', { type: 'checkbox' });
+    box.onchange = () => map.getLayer('stations') && map.setLayoutProperty('stations', 'visibility', box.checked ? 'visible' : 'none');
+    document.querySelector('.mapbox').append(el('label', { class: 'toggle' }, box, 'Trạm sạc nhanh khác gần tuyến'));
+  }
+  map.on('load', addLayers);
+}
+
+/* Chọn một điểm: sáng cả trên bản đồ lẫn trong lịch trình */
+function choose(i, move = true) {
+  pins.forEach((p, k) => p.classList.toggle('on', k === i));
+  document.querySelectorAll('.stop').forEach(b => {
+    const on = Number(b.dataset.i) === i;
+    b.classList.toggle('on', on);
+    if (on && !move) b.scrollIntoView({ block: 'nearest' });
+  });
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (move && map) map.flyTo({ center: [stops[i].lon, stops[i].lat], zoom: Math.max(map.getZoom(), 12), animate: !still });
+}
+
+/* ---------- biểu đồ pin ---------- */
+function drawChart(at) {
+  const box = $('chart'), W = box.clientWidth || 700, H = 128, L = 42, R = 10, T = 18, B = 20;
+  const x = km => L + (W - L - R) * km / D.km, y = b => T + (H - T - B) * (1 - b / 100);
+  box.replaceChildren();
+  box.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  box.setAttribute('aria-label', `Pin dọc đường: xuất phát ${num(stops[0].arrive)}%, thấp nhất ${num(Math.min(...stops.slice(1).map(s => s.arrive)))}%, tới nơi còn ${num(stops[stops.length - 1].arrive)}%`);
+  svg('rect', { x: L, y: y(D.search_from), width: W - L - R, height: Math.max(0, y(D.safe) - y(D.search_from)), fill: '#fbeccb' }, box);
+  for (const b of new Set([0, D.safe, D.search_from, 100])) {
+    svg('line', { x1: L, x2: W - R, y1: y(b), y2: y(b), stroke: b === D.safe ? '#c4262e' : '#dce3e0', 'stroke-dasharray': b === D.safe ? '5 4' : 'none' }, box);
+    svg('text', { x: L - 6, y: y(b) + 4, 'text-anchor': 'end' }, box, b + '%');
+  }
+  const gap = [20, 50, 100, 200, 250, 500].find(g => D.km / g <= Math.max(3, W / 110)) || 500;
+  for (let k = 0; k <= D.km - gap * 0.5; k += gap) svg('text', { x: x(k), y: H - 5, 'text-anchor': k ? 'middle' : 'start' }, box, num(k));
+  svg('text', { x: W - R, y: H - 5, 'text-anchor': 'end', 'font-weight': 600 }, box, num(D.km) + ' km');
+  const pts = profile.map(p => x(p.km).toFixed(1) + ',' + y(p.bat).toFixed(1)).join(' ');
+  svg('polygon', { points: `${x(0)},${y(0)} ${pts} ${x(D.km)},${y(0)}`, fill: '#0b6b4c', 'fill-opacity': 0.1 }, box);
+  svg('polyline', { points: pts, fill: 'none', stroke: '#0b6b4c', 'stroke-width': 2, 'stroke-linejoin': 'round' }, box);
+  let lastX = -99;
+  for (const s of stops) if (s.kind === 'charge') {
+    svg('circle', { cx: x(s.km), cy: y(s.arrive), r: 3.5, fill: '#c4262e', stroke: '#fff', 'stroke-width': 1.5 }, box);
+    if (x(s.km) - lastX > 14) { svg('text', { x: x(s.km), y: 12, 'text-anchor': 'middle', 'font-weight': 600 }, box, s.label); lastX = x(s.km); }
+  }
+  if (at !== undefined) {
+    svg('line', { x1: x(at), x2: x(at), y1: T, y2: y(0), stroke: '#1b2623' }, box);
+    svg('circle', { cx: x(at), cy: y(batteryAt(at)), r: 4, fill: '#1b2623' }, box);
+  }
+  return px => Math.min(D.km, Math.max(0, (px - L) / (W - L - R) * D.km));
+}
+function startChart() {
+  $('battery').hidden = false;
+  const idle = 'Vùng vàng là lúc tìm trạm sạc';
+  $('reading').textContent = idle;
+  let toKm = drawChart();
+  $('chart').onpointermove = e => {
+    const km = toKm(e.clientX - $('chart').getBoundingClientRect().left);
+    drawChart(km);
+    $('reading').textContent = `km ${num(km)}, pin còn ${num(batteryAt(km))}%`;
+    if (cursor && map) cursor.setLngLat(placeAt(km)).addTo(map);
+  };
+  $('chart').onpointerleave = () => { drawChart(); $('reading').textContent = idle; if (cursor) cursor.remove(); };
+  new ResizeObserver(() => { toKm = drawChart(); if (map) map.resize(); }).observe($('chart'));
+}
+
+/* ---------- cột lịch trình ---------- */
+function fact(name, value) { return el('div', {}, el('dt', {}, name), el('dd', {}, value)); }
+function showRoute() {
+  const via = stops.filter(s => s.kind === 'waypoint').map(s => s.name);
+  const head = el('header', { class: 'head' },
+    el('h1', {}, [stops[0].name, ...via, stops[stops.length - 1].name].join(' → ')),
+    el('div', { class: 'big' }, duration(D.drive_min + D.charge_min)),
+    el('p', { class: 'split' }, `Chạy ${duration(D.drive_min)}` + (D.charges ? `, sạc ${duration(D.charge_min)}` : ', không cần sạc')),
+    el('dl', { class: 'facts' }, fact('Quãng đường', num(D.km) + ' km'), fact('Dừng sạc', D.charges + ' lần'), fact('Chi phí', money(D.charge_cost + D.toll_cost))),
+    ...D.notes.map(t => el('p', { class: 'note' }, t)));
+  const list = el('ol', { class: 'trip' });
+  const tolls = [...D.tolls];
+  stops.forEach((s, i) => {
+    if (i) {
+      const leg = el('li', { class: 'leg' });
+      if (s.leg_km >= 0.5) leg.append(el('div', {}, el('span', {}, num(s.leg_km) + ' km'), el('span', {}, duration(s.leg_min))));
+      while (tolls.length && (tolls[0].km <= s.km || i === stops.length - 1)) {
+        const t = tolls.shift();
+        leg.append(el('div', {}, el('span', {}, tollName(t.name)), el('span', {}, money(t.price))));
+      }
+      list.append(leg);
+    }
+    const mark = el('span', { class: 'stone' }, stone(s.kind, s.label));
+    const card = el('button', { class: 'stop', type: 'button', 'data-i': i, onclick: () => choose(i) }, el('b', {}, s.name));
+    if (s.kind === 'charge') {
+      if (s.address && !s.name.includes(s.address.slice(0, 14))) card.append(el('small', {}, s.address));
+      card.append(
+        el('span', { class: 'gauge', style: 'display:block' }, el('i', { style: `width:${s.arrive}%` }), el('i', { style: `left:${s.arrive}%;width:${s.charge_to - s.arrive}%` })),
+        el('span', { class: 'row' }, el('span', {}, `Sạc ${num(s.arrive)}% lên ${num(s.charge_to)}%`), el('span', {}, duration(s.charge_min))),
+        el('span', { class: 'row' }, el('span', {}, s.power ? num(s.power) + ' kW' : 'Chưa rõ công suất'), el('span', {}, money(s.cost))));
+    } else card.append(el('small', {}, s.kind === 'start' ? `Xuất phát với ${num(s.arrive)}% pin` : `Còn ${num(s.arrive)}% pin`));
+    list.append(el('li', {}, mark, card));
+  });
+  const cost = el('p', { class: 'split' }, `${D.car}. Tiền điện ${money(D.charge_cost)}, thu phí ${money(D.toll_cost)}.`);
+  head.querySelector('.facts').after(cost);
+  $('side').append(head, list);
+}
+function tollName(name) {
+  const short = name.toLocaleLowerCase('vi').replace(/^trạm (thu phí|bot)\s*/, '');
+  return 'Thu phí ' + short.replace(/(^|[\s(-])(\p{L})/gu, (m, a, b) => a + b.toLocaleUpperCase('vi')).replace(/\b(Ql|Dt)(\d)/g, (m, a, b) => a.toUpperCase() + b);
+}
+function showOverview() {
+  const list = el('ul', { class: 'kinds' });
+  for (const [key, name, color] of KINDS) list.append(el('li', {}, el('i', { style: 'background:' + color }), name, el('b', {}, num(D.counts[key]))));
+  $('side').append(
+    el('header', { class: 'head' }, el('div', { class: 'big' }, num(D.total)), el('p', { class: 'split' }, 'trạm sạc VinFast công cộng đang hoạt động')),
+    el('div', { class: 'intro' }, el('p', {}, 'Chọn điểm đi, điểm đến ở cột bên trái rồi bấm Tìm đường. Bấm vào một chấm trên bản đồ để xem tên trạm.'), list));
+}
+
+isRoute ? (showRoute(), startChart()) : showOverview();
+startMap();
+</script>
+</body>
+</html>

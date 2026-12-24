@@ -7,7 +7,7 @@ env/
 venv/
 ENV/
 .env
-.streamlit/
+.streamlit/secrets.toml
 cache_ev/
 .idea/
 .vscode/
