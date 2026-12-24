@@ -1,4 +1,5 @@
 """Chạy: python -m unittest test_routing -v"""
+import json
 import os
 import time
 import unittest
@@ -173,7 +174,7 @@ class OsrmTest(unittest.TestCase):
         self.assertTrue(route["real_road"])
         self.assertLessEqual(len(osrm.calls), 5)
         RouteTest().check(route, VF_E34, p)
-        self.assertAlmostEqual(route["drive_min"], route["km"] / 65 * 60, delta=1)
+        self.assertAlmostEqual(route["drive_min"], route["km"] / 65 * 60 * R.OSRM_SLOWDOWN, delta=1)
 
     def test_replans_when_road_is_longer(self):
         """Đường vòng qua trạm dài hơn dự tính thì phải chừa thêm pin rồi tìm lại."""
@@ -206,6 +207,86 @@ class OsrmTest(unittest.TestCase):
         bends = [(12.0 + i * 0.001, 108.0 + 0.001 * (i % 2)) for i in range(200)]
         self.assertAlmostEqual(R.curve_minutes(straight, 22, 20), 20, places=6)
         self.assertGreater(R.curve_minutes(bends, 31, 25), 35)
+
+
+class FakeValhalla:
+    """Máy chủ giả, trả JSON đúng khuôn của Valhalla."""
+
+    def __init__(self, working=99, **summary):
+        self.working, self.summary, self.asked = working, summary, []
+
+    @staticmethod
+    def encode(line):
+        out, last = "", (0, 0)
+        for q in line:
+            now = tuple(round(x * 1e6) for x in q)
+            for v in (now[0] - last[0], now[1] - last[1]):
+                v = ~(v << 1) if v < 0 else v << 1
+                while v >= 32:
+                    out += chr((32 | v & 31) + 63)
+                    v >>= 5
+                out += chr(v + 63)
+            last = now
+        return out
+
+    def __call__(self, url, params):
+        if "json" not in params:
+            return FakeOsrm()(url, params)
+        ask = json.loads(params["json"])
+        self.asked.append(ask)
+        if len(self.asked) > self.working:
+            return {"error_code": 442, "error": "No path could be found for input"}
+        pts = [(q["lat"], q["lon"]) for q in ask["locations"]]
+        legs = []
+        for a, b in zip(pts[:-1], pts[1:]):
+            line = R.block_corridor(GRID, a, b)
+            km = 1.3 * R.track_km(line)
+            legs.append({"shape": self.encode(line), "summary": {"length": km, "time": km / 60 * 3600, **self.summary}})
+        return {"trip": {"legs": legs}}
+
+
+class ValhallaTest(unittest.TestCase):
+    def test_decodes_shape(self):
+        # Chuỗi mẫu trong tài liệu của Google, độ chính xác 5 số lẻ
+        line = R.decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@", 1e5)
+        np.testing.assert_allclose(line, [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)])
+        np.testing.assert_allclose(R.decode_polyline(FakeValhalla.encode([HCM, DL, HN])), [HCM, DL, HN])
+
+    def test_uses_server_time(self):
+        p = prefs()
+        server = FakeValhalla()
+        route = R.find_route(GRID, [], HCM, HN, [], VF_E34, p, road=R.make_valhalla_road(server, "http://x"))
+        RouteTest().check(route, VF_E34, p)
+        self.assertAlmostEqual(route["drive_min"], route["km"], delta=1)
+        self.assertLessEqual(len(server.asked), 9)
+
+    def test_many_points_are_split(self):
+        server = FakeValhalla()
+        pts = [(10.8 + i * 0.05, 106.7) for i in range(43)]
+        self.assertEqual(len(R.make_valhalla_road(server, "http://x")(pts)["legs"]), 42)
+        self.assertEqual([len(a["locations"]) for a in server.asked], [20, 20, 5])
+
+    def test_avoiding(self):
+        server = FakeValhalla(has_highway=False, has_toll=True)
+        got = R.make_valhalla_road(server, "http://x", avoid_highway=True, avoid_toll=True)([HCM, CT])
+        self.assertEqual(got["not_avoided"], ["toll"])
+        options = server.asked[0]["costing_options"]["auto"]
+        self.assertEqual((options["use_highways"], options["use_tolls"]), (0, 0))
+
+    def test_backup_server(self):
+        for working in (0, 2):
+            server = FakeValhalla(working=working)
+            road = R.first_working(R.make_valhalla_road(server, "http://x"), R.make_osrm_road(server, "http://x"))
+            p = prefs()
+            route = R.find_route(GRID, [], HCM, DN, [], VF_E34, p, road=road)
+            RouteTest().check(route, VF_E34, p)
+            self.assertTrue(route["rough_time"])
+            self.assertEqual(len(server.asked), working + 1)      # hỏng rồi thì không hỏi lại nữa
+
+    def test_known_axis_is_not_asked_again(self):
+        coast = [[HCM, *R.AXES[0], HN]]
+        self.assertTrue(R.follows(coast, [list(R.AXES[0])]))
+        self.assertFalse(R.follows(coast, [list(R.AXES[1])]))
 
 
 class TerrainTest(unittest.TestCase):

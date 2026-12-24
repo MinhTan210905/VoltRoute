@@ -29,7 +29,7 @@
 - **MapLibre GL JS**: Bản đồ tương tác, nền [OpenFreeMap](https://openfreemap.org) (dữ liệu OpenStreetMap, không cần API key).
 - **NumPy**: Chia trạm vào lưới khối và tính khoảng cách tới tuyến đường.
 - **openpyxl, Pandas**: Đọc dữ liệu trạm thu phí, làm mới dữ liệu trạm sạc từ file Excel.
-- **OSRM API**: Tìm đường trên mạng lưới giao thông thực tế.
+- **Valhalla** ([máy chủ của FOSSGIS](https://valhalla1.openstreetmap.de)): Tìm đường trên mạng lưới giao thông thực tế, không cần API key. Khi máy chủ này không trả lời thì dùng **OSRM** làm dự phòng.
 - **Photon, Nominatim**: Đổi địa chỉ thành tọa độ, không cần API key. Nominatim chỉ được hỏi khi người dùng bấm Tìm đường mà Photon không có kết quả, tối đa 1 yêu cầu mỗi giây theo [quy định sử dụng](https://operations.osmfoundation.org/policies/nominatim/). Đặt biến môi trường `NOMINATIM=0` để tắt. Cả hai là máy chủ cộng đồng, chỉ hợp với lượng dùng nhỏ.
 
 ---
@@ -87,13 +87,13 @@ VoltRoute/
 
 ## 🧱 Cách Tìm Đường
 
-1. Lấy các tuyến có thể đi. Ngoài tuyến nhanh nhất mà máy chủ bản đồ đưa ra, chuyến dài theo hướng Bắc - Nam được hỏi thêm hai trục: quốc lộ 1 ven biển và quốc lộ 14 qua Tây Nguyên. Tuyến lấn sang Lào, Campuchia hay Trung Quốc thì bỏ. Nếu mọi tuyến đều vắng trạm sạc thì đi theo chuỗi khối có trạm.
+1. Lấy các tuyến có thể đi. Ngoài tuyến nhanh nhất mà máy chủ bản đồ đưa ra, chuyến dài theo hướng Bắc - Nam được hỏi thêm hai trục: quốc lộ 1 ven biển và quốc lộ 14 qua Tây Nguyên (bỏ trục mà tuyến nhanh nhất đã đi sát). Tuyến lấn sang Lào, Campuchia hay Trung Quốc thì bỏ. Nếu mọi tuyến đều vắng trạm sạc thì đi theo chuỗi khối có trạm.
 2. Tính pin tụt dần theo từng km trên tuyến. Lên dốc tốn thêm phần điện để nâng khối lượng xe, xuống dốc thu lại một phần, còn đường bằng trên cao nguyên thì tốn như đường bằng dưới biển. Đoạn đường mà pin còn từ mức "bắt đầu tìm trạm" (40%) xuống ngưỡng an toàn (20%) là một khối.
 3. A* chọn trạm qua từng khối. Mỗi khối chỉ giữ 12 trạm tốt nhất theo chế độ đang chọn, ưu tiên trạm từ 20 kW trở lên và nằm cách tuyến dưới 5 km. Khối nào không có trạm phù hợp thì tìm lùi lại hoặc nới rộng ra.
 4. Hỏi lại số km thật đi qua đúng các trạm đã chọn rồi tính lại pin. Nếu có chặng tụt dưới ngưỡng an toàn thì chừa thêm pin và chọn lại.
 5. Làm trọn các bước trên cho từng tuyến rồi lấy tuyến tốt nhất theo chế độ đang chọn: tổng giờ chạy và sạc, tổng chi phí, số km hoặc số lần sạc. Đường núi hay ven biển đều được, tuyến nào tốt hơn thì đi.
 
-Giờ chạy lấy từ OSRM rồi cộng thêm phần giảm tốc ở khúc cua, vì OSRM tính tốc độ theo loại đường nên đường đèo cũng nhanh như đường thẳng. Tốc độ qua cua tối đa là √(a × R), với R là bán kính cua đo từ hình dạng đường và a = 2 m/s².
+Giờ chạy lấy từ Valhalla, máy chủ này có tốc độ riêng cho cao tốc, quốc lộ và đường đèo. Thử ngày 24/12/2026, tuyến TP.HCM - Hà Nội nhanh nhất của nó dài 1.632 km, chạy 22 giờ 57 phút, còn Google Maps là 1.636 km, 23 giờ 17 phút. Số giờ này chưa tính kẹt xe. OSRM thì tính quốc lộ nhanh như đường lớn thông thoáng, nên khi phải dùng dự phòng, giờ chạy được nhân 1,5 và cộng thêm phần giảm tốc ở khúc cua: tốc độ qua cua tối đa là √(a × R), với R là bán kính cua đo từ hình dạng đường và a = 2 m/s².
 
 Bản trước cho xe đi từng bước qua 12 trạm gần nhất, nên trong thành phố dày trạm phải xét tới hàng trăm nghìn trạng thái.
 
@@ -110,7 +110,7 @@ Thời gian tìm đường, không tính thời gian chờ mạng (VF e34, pin 8
 | TP.HCM → Hà Nội | 52,1 giây | 0,16 giây | 11 → 12 |
 | TP.HCM → Đà Lạt → Đà Nẵng | không tìm ra | 0,05 giây | – → 6 |
 
-Bản trước tính theo đường chim bay và cho phép tới đích khi pin chỉ còn 5%, bản này tính theo đường bộ và giữ trên ngưỡng an toàn tới tận đích, nên một số chuyến có thêm lần sạc. Phép đo này chạy lúc không có máy chủ bản đồ nên chỉ xét một tuyến ước tính. Khi có mạng, chuyến Bắc - Nam phải so ba tuyến nên lâu hơn, phần lớn là chờ máy chủ bản đồ.
+Bản trước tính theo đường chim bay và cho phép tới đích khi pin chỉ còn 5%, bản này tính theo đường bộ và giữ trên ngưỡng an toàn tới tận đích, nên một số chuyến có thêm lần sạc. Phép đo này chạy lúc không có máy chủ bản đồ nên chỉ xét một tuyến ước tính. Khi có mạng, chuyến Bắc - Nam phải so nhiều tuyến nên lâu hơn, phần lớn là chờ máy chủ bản đồ.
 
 ---
 

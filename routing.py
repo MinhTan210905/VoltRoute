@@ -59,6 +59,9 @@ MIN_FACTOR = 0.2           # xuống dốc dài vẫn coi như tốn ít nhất 
 # Tốc độ qua cua: gia tốc ngang mà người ngồi trong xe còn thấy dễ chịu (m/s2)
 CURVE_ACCEL = 2.0
 CURVE_STEP_M = 50.0
+OSRM_SLOWDOWN = 1.5         # OSRM tính quốc lộ ở Việt Nam nhanh gần gấp rưỡi thực tế
+VALHALLA_POINTS = 20        # số điểm tối đa trong một yêu cầu
+SAME_ROAD_KM = 15.0         # tuyến nhanh nhất đã đi sát mọi điểm của một trục thì khỏi hỏi trục đó
 
 MAJOR_CITIES = [(10.7769, 106.7009), (21.0285, 105.8542), (16.0544, 108.2022)]
 
@@ -545,6 +548,12 @@ def along(axis, a, b):
     return chain[1:-1]
 
 
+def follows(lines, between):
+    """Tuyến đã đi sát mọi điểm của một trục chưa."""
+    return all(float(haversine_km(*p, *np.array(line, float).T).min()) < SAME_ROAD_KM
+               for line, more in zip(lines, between) for p in more)
+
+
 def track_km(line):
     """Tổng khoảng cách dọc một đường gấp khúc."""
     p = np.array(line, float)
@@ -603,6 +612,7 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, terrai
                     for line, (km, minutes) in zip(through["lines"], through["legs"])]
             steps = build_steps(grid, track, plan, points, veh, prefs, legs)
         return {"steps": steps, "real_road": bool(through), "not_avoided": (through or {}).get("not_avoided", []),
+                "rough_time": bool((through or {}).get("backup")),
                 # Có đường thật thì mỗi phần tử ứng với một chặng trong steps
                 "lines": through["lines"] if through else lines}
 
@@ -696,7 +706,7 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, terrai
     mains, asked = [base] if base else [], []
     for axis in AXES if online else ():
         between = [along(axis, a, b) for a, b in pairs]
-        if any(between) and between not in asked:
+        if any(between) and between not in asked and not follows(base["lines"], between):
             asked.append(between)
             mains += filter(None, [road_via(between)])
     # Tuyến lấn sang Lào, Campuchia hay Trung Quốc thì để cuối cùng, vì xe không tự ý qua cửa khẩu được
@@ -718,8 +728,66 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, terrai
 
 
 # ==============================================================================
-# MÁY CHỦ BẢN ĐỒ (OSRM)
+# MÁY CHỦ BẢN ĐỒ (VALHALLA, DỰ PHÒNG LÀ OSRM)
 # ==============================================================================
+def decode_polyline(text, precision=1e6):
+    """Giải mã đường vẽ của Valhalla thành danh sách (lat, lon)."""
+    values, shift, value = [], 0, 0
+    for ch in text:
+        c = ord(ch) - 63
+        value |= (c & 31) << shift
+        shift += 5
+        if c < 32:
+            values.append(~(value >> 1) if value & 1 else value >> 1)
+            shift = value = 0
+    n = len(values) // 2 * 2
+    xy = np.cumsum(np.array(values[:n], float).reshape(-1, 2), axis=0) / precision
+    return [tuple(q) for q in xy.tolist()]
+
+
+def make_valhalla_road(fetch, base_url, avoid_highway=False, avoid_toll=False):
+    """Hàm road(points) hỏi Valhalla, máy chủ có tốc độ riêng cho cao tốc, quốc lộ và đường đèo."""
+    options = {"country_crossing_penalty": 43200}      # xe không tự ý qua cửa khẩu được
+    if avoid_highway:
+        options["use_highways"] = 0
+    if avoid_toll:
+        options["use_tolls"] = 0
+
+    def road(points):
+        lines, legs, met = [], [], {"motorway": False, "toll": False}
+        for i in range(0, len(points) - 1, VALHALLA_POINTS - 1):
+            ask = {"locations": [{"lat": round(lat, 6), "lon": round(lon, 6)} for lat, lon in points[i:i + VALHALLA_POINTS]],
+                   "costing": "auto", "costing_options": {"auto": options}, "directions_type": "none", "units": "kilometers"}
+            data = fetch(f"{base_url}/route", {"json": json.dumps(ask, separators=(",", ":"))})
+            if not data or not data.get("trip"):
+                return None
+            for leg in data["trip"]["legs"]:
+                lines.append(decode_polyline(leg["shape"]))
+                legs.append((leg["summary"]["length"], leg["summary"]["time"] / 60.0))
+                met["motorway"] |= leg["summary"].get("has_highway", False)
+                met["toll"] |= leg["summary"].get("has_toll", False)
+        return {"lines": lines, "legs": legs,
+                "not_avoided": [n for n, on in (("motorway", avoid_highway), ("toll", avoid_toll)) if on and met[n]]}
+
+    return road
+
+
+def first_working(*roads):
+    """Dùng máy chủ đầu tiên còn trả lời. Máy chủ nào đã hỏng thì bỏ hẳn, để mọi tuyến được so bằng cùng một thước."""
+    left = list(roads)
+
+    def road(points):
+        while left:
+            got = left[0](points)
+            if got:
+                return dict(got, backup=len(left) < len(roads))
+            if len(left) == 1:
+                return None
+            left.pop(0)
+
+    return road
+
+
 def make_osrm_road(fetch, base_url, avoid_highway=False, avoid_toll=False):
     """Tạo hàm road(points) dùng cho find_route.
 
@@ -746,7 +814,7 @@ def make_osrm_road(fetch, base_url, avoid_highway=False, avoid_toll=False):
                 line = [(lat, lon) for lon, lat in route["geometry"]["coordinates"]]
                 legs = [(leg["distance"] / 1000.0, leg["duration"] / 60.0) for leg in route["legs"]]
                 lines = split_line(line, [km for km, _ in legs])
-                legs = [(km, curve_minutes(part, km, minutes)) for part, (km, minutes) in zip(lines, legs)]
+                legs = [(km, OSRM_SLOWDOWN * curve_minutes(part, km, minutes)) for part, (km, minutes) in zip(lines, legs)]
                 return {"lines": lines, "legs": legs,
                         "not_avoided": [n for n in wanted if n not in exclude]}
         return None

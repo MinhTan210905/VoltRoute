@@ -5,12 +5,14 @@ import time
 from openpyxl import load_workbook
 
 from net import get_json, or_none
-from routing import StationGrid, Terrain, find_route, haversine_km, load_stations, make_osrm_road
+from routing import (StationGrid, Terrain, find_route, first_working, haversine_km,
+                     load_stations, make_osrm_road, make_valhalla_road)
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIONS_JSON = os.path.join(APP_DIR, "Trạm sạc.json")
 TOLLS_XLSX = os.path.join(APP_DIR, "Tram_Thu_Phi.xlsx")
 TERRAIN = Terrain(os.path.join(APP_DIR, "dia_hinh.json"))
+VALHALLA_BASE = "https://valhalla1.openstreetmap.de"
 OSRM_BASE = "https://router.project-osrm.org"
 
 # mass: khối lượng xe không tải (kg), dùng để tính pin khi leo dốc. VF 8 là số gần đúng.
@@ -79,12 +81,14 @@ def route_notes(route, trip):
         notes.append("Không giữ được pin trên mức an toàn suốt chuyến. Có đoạn pin xuống thấp hơn, chỉ nên đi khi cần gấp.")
     if not route['real_road']:
         notes.append("Chưa kết nối được máy chủ bản đồ, nên tuyến và số km chỉ là ước tính.")
+    elif route['rough_time']:
+        notes.append("Máy chủ bản đồ chính đang bận nên dùng máy chủ dự phòng, giờ chạy chỉ là ước tính.")
     if route['abroad']:
         notes.append("Tuyến này có đoạn đi qua nước láng giềng. Bạn thêm một điểm ghé trong nước để đổi tuyến.")
     if "toll" in route['not_avoided']:
-        notes.append("Máy chủ bản đồ không hỗ trợ tránh trạm thu phí, tuyến này vẫn có thể đi qua.")
+        notes.append("Không tránh được hết trạm thu phí, tuyến này vẫn có thể đi qua.")
     if "motorway" in route['not_avoided']:
-        notes.append("Máy chủ bản đồ không hỗ trợ tránh cao tốc, tuyến này vẫn có thể đi qua.")
+        notes.append("Không tránh được hết cao tốc, tuyến này vẫn có thể đi qua.")
     return notes
 
 
@@ -95,10 +99,11 @@ def same_place(trip):
 def search(grid, tolls, trip, fetch=get_json):
     """Trong trip, điểm đi, điểm đến và mỗi điểm ghé là một cặp (tên, (vĩ độ, kinh độ))."""
     started = time.time()
+    ask, avoid = or_none(fetch), (trip['avoid_highway'], trip['avoid_toll'])
     route = find_route(
         grid, tolls, trip['start'][1], trip['end'][1], [point for _, point in trip['waypoints']],
         VEHICLE_DB[trip['car']], trip,
-        road=make_osrm_road(or_none(fetch), OSRM_BASE, trip['avoid_highway'], trip['avoid_toll']),
+        road=first_working(make_valhalla_road(ask, VALHALLA_BASE, *avoid), make_osrm_road(ask, OSRM_BASE, *avoid)),
         terrain=TERRAIN)
     if route:
         route.update(start_name=trip['start'][0], end_name=trip['end'][0],
