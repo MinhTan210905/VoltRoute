@@ -8,15 +8,25 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from net import get_json, or_none
-from places import PlacesDown, find_places
+from places import PlacesDown, find_places, in_vietnam
 
 DAY = "public, s-maxage=86400"
+
+
+def read_near(query):
+    """near=vĩ độ,kinh độ. Sai dạng thì bỏ qua."""
+    try:
+        lat, lon = map(float, query["near"][0].split(","))
+        return (lat, lon) if in_vietnam(lat, lon) else None
+    except (KeyError, ValueError):
+        return None
 
 
 def answer(query, fetch=get_json):
     """Trả (mã HTTP, danh sách, cache)."""
     try:
-        found = find_places(query.get("q", [""])[0], or_none(fetch), final=query.get("final") == ["1"])
+        found = find_places(query.get("q", [""])[0], or_none(fetch), final=query.get("final") == ["1"],
+                            near=read_near(query))
     except PlacesDown:
         return 502, [], "no-store"
     return 200, found, DAY if found else "no-store"

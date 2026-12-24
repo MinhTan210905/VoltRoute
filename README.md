@@ -14,7 +14,7 @@
   - **MIN_CHARGES**: Tối thiểu hóa số lần phải dừng lại sạc pin.
 - ⚡ **Quản Lý Trạm Sạc Thông Minh**: Bản đồ trạm sạc VinFast khắp cả nước, phân loại theo công suất (AC, DC, DC Super) và tự động tính toán thời gian sạc pin cần thiết dựa trên mức pin mục tiêu.
 - 🚧 **Tránh Trạm Thu Phí & Cao Tốc**: Gửi yêu cầu tránh trạm thu phí (BOT) và cao tốc tới máy chủ bản đồ. Nếu máy chủ không hỗ trợ, ứng dụng sẽ báo.
-- 🔎 **Nhập Địa Chỉ Bất Kỳ**: Gõ địa chỉ và chọn trong gợi ý, hoặc dán tọa độ, liên kết đầy đủ của Google Maps. Dữ liệu địa chỉ lấy từ OpenStreetMap nên có nơi chưa có số nhà.
+- 🔎 **Nhập Địa Chỉ Bất Kỳ**: Gõ địa chỉ hay tên nơi, có dấu hoặc không dấu, viết tắt cũng được (q5, đhsp, bx), rồi chọn trong gợi ý. Có sẵn vị trí của tôi, nơi vừa chọn và nút đổi chiều, hoặc dán tọa độ, liên kết đầy đủ của Google Maps. Dữ liệu địa chỉ lấy từ OpenStreetMap, chỗ nào chưa có số nhà thì chỉ tới đúng con đường và ghi rõ.
 - 🎯 **Thêm Điểm Dừng (Waypoints)**: Linh hoạt thêm các địa điểm mong muốn dọc theo tuyến đường.
 - 🗺️ **Bản Đồ và Lịch Trình**: Tuyến tô vàng ở đoạn cần tìm trạm, trạm dừng sạc là cột mốc đánh số, kèm biểu đồ pin dọc đường. Đường đi và số km lấy từ OSRM API, khi mất kết nối thì vẽ tuyến ước tính bằng nét đứt.
 - 🧭 **Chỉ Đường Bằng Google Maps**: Mở cả chuyến hoặc từng điểm dừng trong Google Maps. Google Maps nhận tối đa 9 điểm giữa đường, nên chuyến dài được chia thành nhiều phần.
@@ -30,7 +30,7 @@
 - **NumPy**: Chia trạm vào lưới khối và tính khoảng cách tới tuyến đường.
 - **openpyxl, Pandas**: Đọc dữ liệu trạm thu phí, làm mới dữ liệu trạm sạc từ file Excel.
 - **Valhalla** ([máy chủ của FOSSGIS](https://valhalla1.openstreetmap.de)): Tìm đường trên mạng lưới giao thông thực tế, không cần API key. Khi máy chủ này không trả lời thì dùng **OSRM** làm dự phòng.
-- **Photon, Nominatim**: Đổi địa chỉ thành tọa độ, không cần API key. Nominatim chỉ được hỏi khi người dùng bấm Tìm đường mà Photon không có kết quả, tối đa 1 yêu cầu mỗi giây theo [quy định sử dụng](https://operations.osmfoundation.org/policies/nominatim/). Đặt biến môi trường `NOMINATIM=0` để tắt. Cả hai là máy chủ cộng đồng, chỉ hợp với lượng dùng nhỏ.
+- **Photon, Nominatim**: Đổi địa chỉ thành tọa độ, không cần API key. Nominatim chỉ được hỏi khi người dùng bấm Tìm đường mà Photon không có kết quả hoặc thiếu số nhà, tối đa 1 yêu cầu mỗi giây theo [quy định sử dụng](https://operations.osmfoundation.org/policies/nominatim/). Đặt biến môi trường `NOMINATIM=0` để tắt. Cả hai là máy chủ cộng đồng, chỉ hợp với lượng dùng nhỏ.
 
 ---
 
