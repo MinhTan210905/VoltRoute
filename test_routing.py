@@ -77,6 +77,23 @@ class RouteTest(unittest.TestCase):
         for s in charges:
             self.assertLessEqual(s["arrive"], 40.5)
 
+    def test_main_road_without_stations(self):
+        """Máy chủ dẫn TP.HCM đi Hà Nội qua Lào, nơi không có trạm nào."""
+        laos = [HCM, (13.0, 105.9), (15.1, 105.8), (17.4, 104.8), (18.3, 103.8), (20.0, 103.0), HN]
+
+        class ThroughLaos(FakeOsrm):
+            def __call__(self, url, params):
+                if url.count(";") > 1:
+                    return super().__call__(url, params)
+                km = 1.3 * sum(float(R.haversine_km(*p, *q)) for p, q in zip(laos[:-1], laos[1:]))
+                return {"code": "Ok", "routes": [{"geometry": {"coordinates": [[lo, la] for la, lo in laos]},
+                                                  "legs": [{"distance": km * 1000, "duration": km / 65 * 3600}]}]}
+        p = prefs()
+        route = R.find_route(GRID, [], HCM, HN, [], VF_E34, p, road=R.make_osrm_road(ThroughLaos(), "http://x"))
+        self.check(route, VF_E34, p)
+        self.assertTrue(route["real_road"])
+        self.assertFalse(route["emergency"])
+
     def test_no_charge_when_not_needed(self):
         near = (10.9574, 106.8427)  # Biên Hòa
         self.assertEqual(R.find_route(GRID, [], HCM, near, [], VF_E34, prefs())["charges"], 0)

@@ -83,7 +83,7 @@ VoltRoute/
 
 ## 🧱 Cách Tìm Đường
 
-1. Lấy một tuyến đường chính đi qua điểm đi, các điểm dừng và điểm đến.
+1. Lấy một tuyến đường chính đi qua điểm đi, các điểm dừng và điểm đến. Nếu tuyến ngắn nhất không đủ trạm sạc thì đổi sang tuyến đi theo chuỗi khối có trạm.
 2. Tính pin tụt dần theo từng km trên tuyến. Đoạn đường mà pin còn từ mức "bắt đầu tìm trạm" (40%) xuống ngưỡng an toàn (20%) là một khối.
 3. A* chọn trạm qua từng khối. Mỗi khối chỉ giữ 12 trạm tốt nhất theo chế độ đang chọn, ưu tiên trạm từ 20 kW trở lên và nằm cách tuyến dưới 5 km. Khối nào không có trạm phù hợp thì tìm lùi lại hoặc nới rộng ra.
 4. Hỏi lại số km thật đi qua đúng các trạm đã chọn rồi tính lại pin. Nếu có chặng tụt dưới ngưỡng an toàn thì chừa thêm pin và chọn lại.

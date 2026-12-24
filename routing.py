@@ -8,6 +8,7 @@
 
 File này không phụ thuộc Streamlit để chạy kiểm thử được.
 """
+import functools
 import heapq
 import json
 import math
@@ -468,18 +469,28 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, elevat
     points = [tuple(start)] + [tuple(w) for w in waypoints] + [tuple(end)]
     avoid_highway = prefs.get("avoid_highway", False)
     base = road(points) if road else None
-    if base:
-        lines, legs = base["lines"], [km for km, _ in base["legs"]]
-    else:
-        lines = [block_corridor(grid, a, b) for a, b in zip(points[:-1], points[1:])]
-        if any(line is None for line in lines):
-            return None
-        legs = [ROAD_FACTOR * sum(float(haversine_km(*p, *q)) for p, q in zip(line[:-1], line[1:])) for line in lines]
-    track = Track(lines, legs, veh, avoid_highway, elevation)
 
+    @functools.lru_cache(None)
+    def main_track(by_blocks):
+        """Tuyến chính theo máy chủ bản đồ, hoặc ước tính đi theo chuỗi khối có trạm."""
+        if not by_blocks:
+            lines, legs = base["lines"], [km for km, _ in base["legs"]]
+        else:
+            lines = [block_corridor(grid, a, b) for a, b in zip(points[:-1], points[1:])]
+            if any(line is None for line in lines):
+                return None, None
+            legs = [ROAD_FACTOR * sum(float(haversine_km(*p, *q)) for p, q in zip(line[:-1], line[1:])) for line in lines]
+        return lines, Track(lines, legs, veh, avoid_highway, elevation)
+
+    # Đường ngắn nhất có khi vắng trạm sạc, như TP.HCM đi Hà Nội bị dẫn qua Lào và Campuchia.
+    # Khi đó chọn trạm dọc chuỗi khối có trạm rồi hỏi đường thật đi qua các trạm đó.
     stats = {}
     result = None
-    for safe in dict.fromkeys((float(prefs["safe"]), min(float(prefs["safe"]), EMERGENCY_SAFE))):
+    levels = dict.fromkeys((float(prefs["safe"]), min(float(prefs["safe"]), EMERGENCY_SAFE)))
+    for safe, by_blocks in [(level, way) for level in levels for way in ((False, True) if base else (True,))]:
+        lines, track = main_track(by_blocks)
+        if track is None:
+            continue
         extra = 0.0
         for _ in range(4):
             plan = next(filter(None, (plan_charges(grid, track, veh, prefs, w, safe, extra, stats)
