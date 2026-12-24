@@ -1,0 +1,4 @@
+# Thư viện của bản web trên Vercel. Chạy trên máy thì cài thêm streamlit (xem README).
+numpy
+openpyxl
+requests

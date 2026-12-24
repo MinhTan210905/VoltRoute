@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoltRoute, tìm đường cho xe điện VinFast</title>
+<meta name="description" content="Tìm đường và trạm sạc cho xe điện VinFast tại Việt Nam.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">
+<style>
+:root { --ink: #1b2623; --soft: #586762; --line: #dce3e0; --edge: #b9c5c0; --paper: #ffffff; --ground: #f2f5f3; --road: #0b6b4c; --stone: #c4262e; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { display: grid; grid-template-columns: 296px minmax(0, 1fr); font: 400 14px/1.5 "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif;
+  color: var(--ink); background: var(--ground); }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--road); outline-offset: 2px; }
+form { height: 100vh; overflow-y: auto; padding: 20px; background: var(--paper); border-right: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 12px; margin: 0 0 20px; }
+.brand h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
+.brand span { font-size: 13px; color: var(--soft); }
+.field { display: block; margin: 0 0 14px; }
+.field > label { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 500; }
+.field > span { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 13px; font-weight: 500; }
+output { font-weight: 600; font-variant-numeric: tabular-nums; }
+select { width: 100%; height: 40px; padding: 0 32px 0 12px; border: 1px solid var(--edge); border-radius: 8px; appearance: none;
+  background: var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23586762' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center; }
+input[type=range] { display: block; width: 100%; height: 24px; margin: 0; accent-color: var(--road); }
+.check { display: flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; }
+.check input { width: 17px; height: 17px; margin: 0; accent-color: var(--road); }
+.check input:disabled + span { color: var(--soft); }
+#chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+#chips:empty { display: none; }
+#chips button { min-height: 30px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); cursor: pointer; font-size: 13px; }
+#chips button::after { content: "×"; margin-left: 8px; color: var(--soft); }
+#chips button:hover { border-color: var(--edge); }
+details { margin: 8px 0 18px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+summary { padding: 10px 0; font-weight: 500; cursor: pointer; }
+.hint { margin: 2px 0 12px; font-size: 12px; color: var(--soft); }
+#go { width: 100%; height: 44px; border: 0; border-radius: 8px; background: var(--road); color: #fff; font-weight: 600; cursor: pointer; }
+#go:hover { background: #09583f; }
+#go:disabled { background: #6d9c8b; cursor: progress; }
+#error { margin: 12px 0 0; padding: 9px 12px; border-radius: 6px; background: #fbe9e9; font-size: 13px; }
+#error:empty { display: none; }
+.course { margin: 18px 0 0; font-size: 12px; line-height: 1.6; color: var(--soft); }
+main { height: 100vh; padding: 12px; }
+iframe { display: block; width: 100%; height: 100%; border: 0; border-radius: 10px; background: var(--paper); }
+@media (max-width: 860px) {
+  body { display: block; }
+  form { height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  main { height: auto; padding: 8px; }
+  iframe { height: 900px; }
+}
+</style>
+</head>
+<body>
+<form id="trip">
+  <div class="brand">
+    <svg width="32" height="41" viewBox="0 0 28 36" aria-hidden="true">
+      <path d="M3 34V13a11 11 0 0 1 22 0v21z" fill="#fff"/>
+      <path d="M3 16v-3a11 11 0 0 1 22 0v3z" fill="#c4262e"/>
+      <path d="M3 34V13a11 11 0 0 1 22 0v21z" fill="none" stroke="#1b2623" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M15.4 18.5 10.6 26h3.2l-1.2 5.2 4.9-7.4h-3.3z" fill="#0b6b4c"/>
+    </svg>
+    <div><h1>VoltRoute</h1><span>Tìm đường cho xe điện VinFast</span></div>
+  </div>
+
+  <label class="field"><span>Điểm đi</span><select name="start" id="start">
+    <option>TP. Hồ Chí Minh</option><option>Hà Nội</option><option>Đà Nẵng</option><option>Hải Phòng</option>
+    <option>Cần Thơ</option><option>Khánh Hòa (Nha Trang)</option><option>Quảng Ninh (Hạ Long)</option><option>Bình Dương</option>
+    <option>Đồng Nai (Biên Hòa)</option><option>Bắc Ninh</option><option>Đà Lạt</option><option>Sapa</option>
+  </select></label>
+  <label class="field"><span>Điểm đến</span><select name="end" id="end"></select></label>
+  <div class="field">
+    <label for="add">Ghé qua</label>
+    <select id="add"></select>
+    <ul id="chips" aria-label="Các điểm ghé qua"></ul>
+  </div>
+  <label class="field"><span>Xe</span><select name="car">
+    <option>VF e34</option><option>VF 5</option><option>VF 6</option><option>VF 8</option><option>VF 9 (Eco)</option>
+  </select></label>
+  <label class="field"><span>Pin lúc xuất phát <output></output></span><input type="range" name="bat" min="10" max="100" step="5" value="80"></label>
+  <label class="field"><span>Ưu tiên</span><select name="opt" id="opt">
+    <option value="TIME">Thời gian nhanh nhất</option><option value="COST">Chi phí thấp nhất</option>
+    <option value="DIST">Quãng đường ngắn nhất</option><option value="MIN_CHARGES">Ít lần sạc nhất</option>
+  </select></label>
+  <label class="check"><input type="checkbox" name="avoid_toll" value="1"><span>Tránh trạm thu phí</span></label>
+  <label class="check"><input type="checkbox" name="avoid_highway" value="1"><span>Tránh cao tốc</span></label>
+
+  <details>
+    <summary>Tùy chỉnh pin và sạc</summary>
+    <label class="field"><span>Tìm trạm khi pin còn <output></output></span><input type="range" name="search_from" min="20" max="70" step="5" value="40"></label>
+    <label class="field"><span>Không để pin dưới <output></output></span><input type="range" name="safe" min="5" max="50" step="5" value="20"></label>
+    <label class="check"><input type="checkbox" name="gentle" id="gentle" value="1" checked><span>Bảo vệ pin khi sạc</span></label>
+    <p class="hint" id="hint"></p>
+  </details>
+
+  <button id="go" type="submit">Tìm đường</button>
+  <p id="error" role="alert"></p>
+  <p class="course">Đồ án môn Trí tuệ nhân tạo, HCMUE<br>GV hướng dẫn: ThS. Võ Hoàng Quân</p>
+</form>
+<main><iframe id="page" title="Bản đồ và lịch trình" src="api/route"></iframe></main>
+
+<script>
+const $ = id => document.getElementById(id);
+const places = [...$('start').options].map(o => o.text);
+const MAX_VIA = 5;
+let via = [];
+
+places.forEach(p => $('end').add(new Option(p)));
+$('end').selectedIndex = 1;
+
+function drawVia() {
+  $('add').replaceChildren(new Option(via.length ? 'Thêm điểm nữa' : 'Không bắt buộc', ''), ...places.filter(p => !via.includes(p)).map(p => new Option(p)));
+  $('add').disabled = via.length >= MAX_VIA;
+  $('chips').replaceChildren(...via.map(p => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = p;
+    b.setAttribute('aria-label', 'Bỏ ' + p);
+    b.onclick = () => { via = via.filter(x => x !== p); drawVia(); };
+    const li = document.createElement('li');
+    li.append(b);
+    return li;
+  }));
+}
+$('add').onchange = () => { if ($('add').value) via.push($('add').value); drawVia(); };
+drawVia();
+
+document.querySelectorAll('input[type=range]').forEach(r => {
+  const show = () => r.closest('label').querySelector('output').textContent = r.value + '%';
+  r.oninput = show;
+  show();
+});
+function drawHint() {
+  const few = $('opt').value === 'MIN_CHARGES';
+  $('gentle').disabled = few;
+  $('hint').textContent = few ? 'Chế độ ít lần sạc nhất luôn sạc đầy 100%.' : 'Sạc tới 80% và giảm công suất sạc nhanh. Bỏ chọn thì sạc tới 90%.';
+}
+$('opt').onchange = $('gentle').onchange = drawHint;
+drawHint();
+
+/* Trên điện thoại, khung kết quả cao bằng đúng nội dung để chỉ có một thanh cuộn */
+const narrow = matchMedia('(max-width: 860px)');
+function fit() {
+  const page = $('page');
+  if (!narrow.matches) return page.style.height = '';
+  const app = page.contentDocument && page.contentDocument.querySelector('.app');
+  if (app) page.style.height = Math.ceil(app.getBoundingClientRect().height) + 'px';
+}
+$('page').onload = fit;
+addEventListener('resize', fit);
+
+$('trip').onsubmit = async e => {
+  e.preventDefault();
+  $('error').textContent = '';
+  const query = new URLSearchParams(new FormData($('trip')));
+  via.forEach(p => query.append('via', p));
+  $('go').disabled = true;
+  $('go').textContent = 'Đang tìm đường...';
+  try {
+    const r = await fetch('api/route?' + query);
+    const text = await r.text();
+    if (r.ok) {
+      $('page').srcdoc = text;
+      if (narrow.matches) document.querySelector('main').scrollIntoView();
+    } else $('error').textContent = r.status < 500 ? text : 'Máy chủ đang lỗi. Bạn thử lại sau ít phút.';
+  } catch (err) {
+    $('error').textContent = 'Không kết nối được. Bạn kiểm tra mạng rồi thử lại.';
+  }
+  $('go').disabled = false;
+  $('go').textContent = 'Tìm đường';
+};
+</script>
+</body>
+</html>

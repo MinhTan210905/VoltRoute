@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "public",
+  "regions": ["sin1"],
+  "functions": {
+    "api/route.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{public/**,.streamlit/**,CaoToc.json,TramThuPhi.json,Tram_Sac_EV.xlsx,tram_nghi_sai_vi_tri.csv,*.pdf,main.py,cap_nhat_tram_sac.py,test_*.py,README.md}"
+    }
+  }
+}

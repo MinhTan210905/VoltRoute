@@ -379,7 +379,7 @@ function showOverview() {
   for (const [key, name, color] of KINDS) list.append(el('li', {}, el('i', { style: 'background:' + color }), name, el('b', {}, num(D.counts[key]))));
   $('side').append(
     el('header', { class: 'head' }, el('div', { class: 'big' }, num(D.total)), el('p', { class: 'split' }, 'trạm sạc VinFast công cộng đang hoạt động')),
-    el('div', { class: 'intro' }, el('p', {}, 'Chọn điểm đi, điểm đến ở cột bên trái rồi bấm Tìm đường. Bấm vào một chấm trên bản đồ để xem tên trạm.'), list));
+    el('div', { class: 'intro' }, el('p', {}, 'Chọn điểm đi, điểm đến rồi bấm Tìm đường. Bấm vào một chấm trên bản đồ để xem tên trạm.'), list));
 }
 
 isRoute ? (showRoute(), startChart()) : showOverview();

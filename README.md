@@ -22,10 +22,11 @@
 ## 🛠️ Công Nghệ Sử Dụng
 
 - **Python** (Phiên bản 3.8+)
-- **Streamlit**: Xây dựng giao diện web mượt mà, phản hồi nhanh.
+- **Streamlit**: Giao diện khi chạy trên máy.
+- **Vercel**: Chạy bản web, gồm một trang HTML và một hàm Python (`api/route.py`).
 - **MapLibre GL JS**: Bản đồ tương tác, nền [OpenFreeMap](https://openfreemap.org) (dữ liệu OpenStreetMap, không cần API key).
 - **NumPy**: Chia trạm vào lưới khối và tính khoảng cách tới tuyến đường.
-- **Pandas**: Đọc dữ liệu trạm thu phí và trạm sạc từ file Excel.
+- **openpyxl, Pandas**: Đọc dữ liệu trạm thu phí, làm mới dữ liệu trạm sạc từ file Excel.
 - **OSRM API**: Tìm đường trên mạng lưới giao thông thực tế.
 
 ---
@@ -50,17 +51,23 @@ streamlit run main.py
 
 Ứng dụng sẽ được mở tại: **[http://localhost:8501](http://localhost:8501)**
 
+### ☁️ Đưa lên Vercel:
+Vào [vercel.com/new](https://vercel.com/new), chọn repo này rồi bấm **Deploy**, giữ nguyên các mục khác. Cấu hình đã nằm trong `vercel.json`, sau đó mỗi lần đẩy lên `main` là bản web tự cập nhật.
+
 ---
 
 ## 📊 Cấu Trúc Thư Mục Dự Án
 
 ```text
 VoltRoute/
-├── main.py                    # Ứng dụng Streamlit: biểu mẫu, dữ liệu, gọi máy chủ bản đồ
+├── main.py                    # Ứng dụng Streamlit
+├── public/, api/route.py      # Bản web trên Vercel
+├── vercel.json, requirements.txt  # Cấu hình và thư viện của bản web
+├── planner.py                 # Danh sách xe, địa điểm, đọc dữ liệu, gọi máy chủ bản đồ (dùng chung)
 ├── view.py, view.html         # Bản đồ, biểu đồ pin và lịch trình
 ├── .streamlit/config.toml     # Màu giao diện
 ├── routing.py                 # Tìm lộ trình theo khối trạm sạc
-├── test_routing.py            # Kiểm thử (python -m unittest test_routing)
+├── test_routing.py, test_web.py  # Kiểm thử (python -m unittest)
 ├── cap_nhat_tram_sac.py       # Làm mới "Trạm sạc.json"
 ├── Trạm sạc.json              # Dữ liệu trạm sạc mà ứng dụng dùng
 ├── tram_nghi_sai_vi_tri.csv   # Trạm có tọa độ không khớp địa chỉ, đã loại khỏi lộ trình
