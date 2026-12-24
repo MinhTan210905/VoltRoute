@@ -93,6 +93,9 @@ class RouteTest(unittest.TestCase):
         self.check(route, VF_E34, p)
         self.assertTrue(route["real_road"])
         self.assertFalse(route["emergency"])
+        for s in route["steps"]:
+            if s["kind"] == "charge":
+                self.assertGreater(s["charge_min"], 0)
 
     def test_no_charge_when_not_needed(self):
         near = (10.9574, 106.8427)  # Biên Hòa

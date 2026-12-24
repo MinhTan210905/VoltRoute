@@ -8,7 +8,6 @@
 
 File này không phụ thuộc Streamlit để chạy kiểm thử được.
 """
-import functools
 import heapq
 import json
 import math
@@ -470,48 +469,70 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, elevat
     avoid_highway = prefs.get("avoid_highway", False)
     base = road(points) if road else None
 
-    @functools.lru_cache(None)
-    def main_track(by_blocks):
-        """Tuyến chính theo máy chủ bản đồ, hoặc ước tính đi theo chuỗi khối có trạm."""
-        if not by_blocks:
-            lines, legs = base["lines"], [km for km, _ in base["legs"]]
-        else:
-            lines = [block_corridor(grid, a, b) for a, b in zip(points[:-1], points[1:])]
-            if any(line is None for line in lines):
-                return None, None
-            legs = [ROAD_FACTOR * sum(float(haversine_km(*p, *q)) for p, q in zip(line[:-1], line[1:])) for line in lines]
-        return lines, Track(lines, legs, veh, avoid_highway, elevation)
-
-    # Đường ngắn nhất có khi vắng trạm sạc, như TP.HCM đi Hà Nội bị dẫn qua Lào và Campuchia.
-    # Khi đó chọn trạm dọc chuỗi khối có trạm rồi hỏi đường thật đi qua các trạm đó.
     stats = {}
-    result = None
-    levels = dict.fromkeys((float(prefs["safe"]), min(float(prefs["safe"]), EMERGENCY_SAFE)))
-    for safe, by_blocks in [(level, way) for level in levels for way in ((False, True) if base else (True,))]:
-        lines, track = main_track(by_blocks)
-        if track is None:
-            continue
+
+    def drive(track, lines, plan):
+        """Hỏi lại đường thật đi qua đúng các trạm đã chọn, rồi tính lại pin từng chặng."""
+        steps = build_steps(grid, track, plan, points, veh, prefs)
+        through = road([(s["lat"], s["lon"]) for s in steps]) if base and plan[1] else base
+        if through:
+            steps = build_steps(grid, track, plan, points, veh, prefs, through["legs"])
+        return {"steps": steps, "real_road": bool(through), "not_avoided": (through or base or {}).get("not_avoided", []),
+                # Có đường thật thì mỗi phần tử ứng với một chặng trong steps
+                "lines": through["lines"] if through else lines}
+
+    def solve(track, lines, safe):
         extra = 0.0
         for _ in range(4):
             plan = next(filter(None, (plan_charges(grid, track, veh, prefs, w, safe, extra, stats)
                                       for w in SEARCH_AREAS)), None)
             if plan is None:
-                break
-            steps = build_steps(grid, track, plan, points, veh, prefs)
-            # Hỏi lại đường thật đi qua đúng các trạm đã chọn, rồi tính lại pin từng chặng
-            through = road([(s["lat"], s["lon"]) for s in steps]) if base and plan[1] else base
-            if through:
-                steps = build_steps(grid, track, plan, points, veh, prefs, through["legs"])
-            result = {"steps": steps, "emergency": safe < prefs["safe"], "real_road": bool(through),
-                      "not_avoided": (through or base or {}).get("not_avoided", []),
-                      # Có đường thật thì mỗi phần tử ứng với một chặng trong steps
-                      "lines": through["lines"] if through else lines}
-            missing = missing_pct(steps, safe)
+                return None
+            result = drive(track, lines, plan)
+            missing = missing_pct(result["steps"], safe)
             if missing <= 0.5:
-                break
+                # Đường thật ngắn hơn dự tính thì có trạm không cần sạc nữa, bỏ trạm đó ra
+                charges = [s for s in result["steps"] if s["kind"] == "charge"]
+                needed = [c for c, s in zip(plan[1], charges) if s["charge_to"] - s["arrive"] >= 1.0]
+                if len(needed) < len(charges):
+                    shorter = drive(track, lines, (plan[0], needed, plan[2]))
+                    if missing_pct(shorter["steps"], safe) <= 0.5:
+                        return shorter
+                return result
             extra += missing + 1.0   # đường thật dài hơn dự tính: chừa thêm pin rồi tìm lại
-            result = None
+        return None
+
+    def by_main_road(safe):
+        return solve(Track(base["lines"], [km for km, _ in base["legs"]], veh, avoid_highway, elevation), base["lines"], safe)
+
+    def by_blocks(safe):
+        """Tuyến ước tính đi theo chuỗi khối có trạm."""
+        lines = [block_corridor(grid, a, b) for a, b in zip(points[:-1], points[1:])]
+        if any(line is None for line in lines):
+            return None
+        legs = [ROAD_FACTOR * sum(float(haversine_km(*p, *q)) for p, q in zip(line[:-1], line[1:])) for line in lines]
+        result = solve(Track(lines, legs, veh, avoid_highway, elevation), lines, safe)
+        if not result or not base or not result["real_road"]:
+            return result
+        # Đã biết đường thật qua các trạm đó, chọn lại trạm một lần trên đúng đường này
+        lines, legs, new_leg = [], [], True
+        for s, line in zip(result["steps"][1:], result["lines"]):
+            if new_leg:
+                lines.append(list(line))
+                legs.append(0.0)
+            else:
+                lines[-1] += line
+            legs[-1] += s["drive_km"]
+            new_leg = s["kind"] == "waypoint"
+        return solve(Track(lines, legs, veh, avoid_highway, elevation), lines, safe) or result
+
+    # Đường ngắn nhất có khi vắng trạm sạc, như TP.HCM đi Hà Nội bị dẫn qua Lào.
+    # Khi đó chọn trạm dọc chuỗi khối có trạm rồi hỏi đường thật đi qua các trạm đó.
+    result = None
+    for safe in dict.fromkeys((float(prefs["safe"]), min(float(prefs["safe"]), EMERGENCY_SAFE))):
+        result = (by_main_road(safe) if base else None) or by_blocks(safe)
         if result:
+            result["emergency"] = safe < prefs["safe"]
             break
     if result is None:
         return None
