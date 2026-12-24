@@ -111,7 +111,7 @@ const CAP = { start: '#0b6b4c', charge: '#c4262e', waypoint: '#2262a5', end: '#1
 /* ---------- tiện ích ---------- */
 const $ = id => document.getElementById(id);
 const num = (x, d = 0) => x.toLocaleString('vi-VN', { maximumFractionDigits: d });
-const money = x => num(Math.round(x)) + ' đ';
+const money = x => num(Math.round(x)) + '\u00a0đ';
 function duration(min) {
   const m = Math.round(min), h = Math.floor(m / 60);
   return h ? h + ' giờ' + (m % 60 ? ' ' + (m % 60) + ' phút' : '') : m + ' phút';

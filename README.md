@@ -51,8 +51,9 @@ streamlit run main.py
 
 Ứng dụng sẽ được mở tại: **[http://localhost:8501](http://localhost:8501)**
 
-### ☁️ Đưa lên Vercel:
-Vào [vercel.com/new](https://vercel.com/new), chọn repo này rồi bấm **Deploy**, giữ nguyên các mục khác. Cấu hình đã nằm trong `vercel.json`, sau đó mỗi lần đẩy lên `main` là bản web tự cập nhật.
+### ☁️ Bản web:
+Mở thẳng tại **[volt-route-omega.vercel.app](https://volt-route-omega.vercel.app)**. Muốn tự đưa lên Vercel:
+vào [vercel.com/new](https://vercel.com/new), chọn repo này rồi bấm **Deploy**, giữ nguyên các mục khác. Cấu hình đã nằm trong `vercel.json`, sau đó mỗi lần đẩy lên `main` là bản web tự cập nhật.
 
 ---
 
