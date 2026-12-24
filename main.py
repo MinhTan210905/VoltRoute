@@ -4,8 +4,8 @@ import streamlit as st
 
 from net import get_json, or_none
 from places import PlacesDown, find_places
-from planner import (LOCATIONS, MODES, NO_ROUTE, SAME_PLACE, VEHICLE_DB, charge_target, load_grid, load_tolls, post_elevation,
-                     same_place, search)
+from planner import (LOCATIONS, MODES, NO_ROUTE, SAME_PLACE, VEHICLE_DB, charge_target, load_grid, load_tolls, same_place,
+                     search)
 from view import overview_data, render, route_data
 
 
@@ -19,7 +19,6 @@ def load_data():
 
 # Lỗi mạng sẽ ném ngoại lệ nên không bị lưu lại
 cached_json = st.cache_data(ttl=86400, max_entries=200, show_spinner=False)(get_json)
-cached_elevation = st.cache_data(ttl=86400, max_entries=200, show_spinner=False)(post_elevation)
 
 
 class UnknownPlace(Exception):
@@ -135,7 +134,7 @@ def main():
         try:
             with st.spinner("Đang tìm đường..."):
                 trip.update(start=locate(trip['start']), end=locate(trip['end']), waypoints=[locate(x) for x in trip['waypoints']])
-                route = None if same_place(trip) else search(grid, tolls, trip, cached_json, cached_elevation)
+                route = None if same_place(trip) else search(grid, tolls, trip, cached_json)
             if route:
                 st.session_state['page'] = render(route_data(grid, route))
             else:

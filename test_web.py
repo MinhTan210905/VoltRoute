@@ -16,11 +16,8 @@ BASE = {"start": ["TP. Hồ Chí Minh"], "end": ["Đà Nẵng"], "car": ["VF e34
 
 
 def ask(fetch=FAKE, **changes):
-    def heights(places):
-        return {"results": [{"elevation": 20} for _ in places]}
-
     def search(grid, tolls, trip):
-        return planner.search(grid, tolls, trip, fetch, heights)
+        return planner.search(grid, tolls, trip, fetch)
     with mock.patch.object(web, "search", search):
         return web.answer({**BASE, **changes})
 

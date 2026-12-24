@@ -12,6 +12,7 @@ import functools
 import heapq
 import json
 import math
+import time
 from collections import defaultdict
 
 import numpy as np
@@ -41,11 +42,23 @@ HOP_PENALTY_KM = 30.0      # càng nhỏ thì tuyến ước tính càng bám s�
 ROAD_FACTOR = 1.3          # km đường thật so với tổng km giữa các khối trên tuyến ước tính
 TOLL_NEAR_KM = 6.0         # tọa độ trạm thu phí trong file chỉ chính xác cỡ vài km
 
-# Trục đồng bằng ven biển Bắc - Nam (quốc lộ 1 và cao tốc), xếp từ nam ra bắc. Đi xa thì ưu tiên trục này
-# thay vì đường lên Tây Nguyên, miễn là không lâu hơn đường nhanh nhất quá COAST_SLOWER lần.
-COAST = [(10.98, 108.05), (12.26, 109.08), (13.08, 109.27), (13.89, 109.10), (15.13, 108.78),   # Phan Thiết - Quảng Ngãi
-         (16.44, 107.57), (17.46, 106.60), (18.68, 105.66), (19.80, 105.77)]                     # Huế - Thanh Hóa
-COAST_SLOWER = 1.3
+# Hai trục đường Bắc - Nam, xếp từ nam ra bắc. Máy chủ bản đồ chỉ trả tuyến nhanh nhất theo cách tính riêng
+# của nó, nên đi xa thì hỏi thêm hai trục này, tính đủ giờ chạy, giờ sạc, tiền rồi mới chọn tuyến tốt nhất.
+NORTH = [(16.44, 107.57), (17.46, 106.60), (18.68, 105.66), (19.80, 105.77)]                              # Huế - Thanh Hóa
+AXES = ([(10.98, 108.05), (12.26, 109.08), (13.08, 109.27), (13.89, 109.10), (15.13, 108.78)] + NORTH,    # quốc lộ 1, ven biển
+        [(11.54, 106.89), (12.68, 108.04), (13.98, 108.00), (14.35, 108.00)] + NORTH)                     # quốc lộ 14, Tây Nguyên
+AXIS_DETOUR = 1.5          # vòng xa hơn mức này so với đường chim bay thì bỏ qua trục đó
+SEARCH_SECONDS = 25        # quá chừng này thì thôi so thêm tuyến, dùng tuyến tốt nhất đã có
+
+# Tiêu hao khi lên và xuống dốc
+GRAVITY = 9.81
+CLIMB_EFFICIENCY = 0.90    # phần điện trong pin thành công nâng xe
+REGEN_EFFICIENCY = 0.60    # phần thế năng thu lại vào pin khi xuống dốc
+LOAD_KG = 150              # hai người và ít hành lý
+MIN_FACTOR = 0.2           # xuống dốc dài vẫn coi như tốn ít nhất chừng này so với đường bằng
+# Tốc độ qua cua: gia tốc ngang mà người ngồi trong xe còn thấy dễ chịu (m/s2)
+CURVE_ACCEL = 2.0
+CURVE_STEP_M = 50.0
 
 MAJOR_CITIES = [(10.7769, 106.7009), (21.0285, 105.8542), (16.0544, 108.2022)]
 
@@ -70,15 +83,71 @@ def classify_charger(power):
     return "DC", "Sạc nhanh"
 
 
-def terrain_factors(lat, lon, elevation=None):
-    """Hệ số tiêu hao theo địa hình cho từng điểm trên tuyến."""
-    f = np.ones(len(lat))
-    if elevation is not None:
-        f[elevation > 500] = 1.5
-        f[elevation > 1000] = 2.0
-    f[(lat > 11.8) & (lat < 12.1) & (lon > 108.3) & (lon < 108.6)] = 2.0   # Đà Lạt
-    f[(lat > 22.2) & (lat < 22.5) & (lon > 103.7) & (lon < 103.9)] = 2.0   # Sa Pa
-    return f
+class Terrain:
+    """Độ cao trên lưới 1/12 độ (khoảng 9 km) và phần đất của các nước láng giềng."""
+
+    def __init__(self, path):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        self.north, self.west, self.scale = data["north"], data["west"], data["per_degree"]
+        self.grid = np.array(data["height"], float)
+        self.neighbours = [np.array(p) for p in data["abroad"]]
+
+    def height(self, lat, lon):
+        """Độ cao (m), nội suy giữa bốn ô gần nhất."""
+        y = np.clip((self.north - np.asarray(lat, float)) * self.scale, 0, self.grid.shape[0] - 1.001)
+        x = np.clip((np.asarray(lon, float) - self.west) * self.scale, 0, self.grid.shape[1] - 1.001)
+        i, j = y.astype(int), x.astype(int)
+        a, b, g = y - i, x - j, self.grid
+        return g[i, j] * (1 - a) * (1 - b) + g[i + 1, j] * a * (1 - b) + g[i, j + 1] * (1 - a) * b + g[i + 1, j + 1] * a * b
+
+    def abroad(self, lat, lon):
+        """Điểm nào nằm trong đất nước láng giềng (tia ngang cắt biên một số lẻ lần)."""
+        lat, lon = np.asarray(lat, float)[:, None], np.asarray(lon, float)[:, None]
+        inside = np.zeros(len(lat), bool)
+        for p in self.neighbours:
+            (y1, x1), (y2, x2) = p[:-1].T, p[1:].T
+            cross = (y1 > lat) != (y2 > lat)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                inside |= (cross & (lon < (x2 - x1) * (lat - y1) / (y2 - y1) + x1)).sum(1) % 2 == 1
+        return inside
+
+
+def slope_factors(height, km, veh):
+    """Hệ số tiêu hao của đoạn đường dẫn tới từng điểm, so với đường bằng.
+
+    Lên dốc tốn thêm đúng phần thế năng của xe, xuống dốc thu lại một phần. Đường bằng ở trên cao
+    (như Buôn Ma Thuột, Pleiku) không tốn hơn đường bằng dưới biển.
+    """
+    rise = np.diff(height, prepend=height[0])
+    energy = (veh.get("mass", 1600) + LOAD_KG) * GRAVITY * rise / 3.6e6                          # kWh
+    energy = np.where(rise > 0, energy / CLIMB_EFFICIENCY, energy * REGEN_EFFICIENCY)
+    dkm = np.diff(km, prepend=km[0])
+    flat = dkm * veh["consumption"] / 100.0
+    return np.maximum(MIN_FACTOR, 1.0 + np.divide(energy, flat, out=np.zeros(len(km)), where=flat > 1e-6))
+
+
+def curve_minutes(line, km, minutes):
+    """Số phút chạy hết đoạn đường khi phải giảm tốc ở các khúc cua.
+
+    Máy chủ bản đồ chỉ tính tốc độ theo loại đường, nên đường đèo ngoằn ngoèo cũng nhanh như đường thẳng.
+    Bán kính cua R lấy từ hình dạng đường, tốc độ qua cua tối đa là căn bậc hai của (gia tốc ngang x R).
+    """
+    p = np.array(line, float)
+    if km < 0.2 or minutes <= 0 or len(p) < 3:
+        return minutes
+    xy = np.column_stack([p[:, 0] * 111195.0, p[:, 1] * 111195.0 * math.cos(math.radians(p[:, 0].mean()))])
+    d = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    n = int(d[-1] / CURVE_STEP_M)
+    if n < 3:
+        return minutes
+    at = np.linspace(0, d[-1], n + 1)
+    dx, dy = np.diff(np.interp(at, d, xy[:, 1])), np.diff(np.interp(at, d, xy[:, 0]))
+    turn = np.abs((np.diff(np.arctan2(dy, dx)) + np.pi) % (2 * np.pi) - np.pi)
+    limit = np.sqrt(CURVE_ACCEL * (d[-1] / n) / np.maximum(turn, 1e-6)) * 3.6                    # km/h
+    usual = km / minutes * 60.0
+    slower = np.maximum(usual / limit, 1.0)
+    return minutes * (1.0 + (slower - 1.0).sum() / n)
 
 
 def speeds(lat, lon, avoid_highway=False):
@@ -196,7 +265,7 @@ def block_corridor(grid, a, b, max_hop=3):
 class Track:
     """Một tuyến đường đã chia mẫu, kèm số km, % pin và số phút cộng dồn từ điểm đi."""
 
-    def __init__(self, polylines, leg_km, veh, avoid_highway=False, elevation=None):
+    def __init__(self, polylines, leg_km, veh, avoid_highway=False, terrain=None):
         """polylines: mỗi chặng (giữa hai điểm người dùng chọn) một danh sách (lat, lon).
         leg_km: số km đường thật của từng chặng."""
         lat, lon, km, leg = [], [], [], []
@@ -212,10 +281,11 @@ class Track:
             leg.append(np.full(count, n))
             base += total
         self.lat, self.lon, self.km, self.leg = map(np.concatenate, (lat, lon, km, leg))
-        height = elevation(self.lat, self.lon) if elevation else None
         self.speed = speeds(self.lat, self.lon, avoid_highway)
         # % pin cho mỗi km tại từng điểm mẫu
-        self.pct_per_km = terrain_factors(self.lat, self.lon, height) * veh["consumption"] / veh["bat"]
+        self.flat_pct_per_km = veh["consumption"] / veh["bat"]
+        slope = slope_factors(terrain.height(self.lat, self.lon), self.km, veh) if terrain else 1.0
+        self.pct_per_km = np.ones(len(self.km)) * self.flat_pct_per_km * slope
         dkm = np.diff(self.km, prepend=0.0)
         self.pct = np.cumsum(dkm * self.pct_per_km)
         self.minutes = np.cumsum(dkm / self.speed * 60.0)
@@ -251,7 +321,7 @@ class Candidates:
         self.km = track.km[self.at]
         self.pct = track.pct[self.at]
         self.minutes = track.minutes[self.at]
-        self.detour_pct = self.detour_km * track.pct_per_km[self.at]
+        self.detour_pct = self.detour_km * track.flat_pct_per_km
         self.detour_min = self.detour_km / np.minimum(track.speed[self.at], SPEED_RURAL) * 60.0
 
 
@@ -424,7 +494,7 @@ def missing_pct(steps, safe):
 
 
 def build_steps(grid, track, plan, points, veh, prefs, real_legs=None):
-    """Đổi kết quả A* thành danh sách chặng, tính lại pin theo km đường thật nếu có."""
+    """Đổi kết quả A* thành danh sách chặng. real_legs: (km, phút, % pin) từng chặng trên đường thật, nếu có."""
     c, charges, _ = plan
     stops = [{"kind": "waypoint", "km": float(km), "lat": p[0], "lon": p[1], "n": n + 1}
              for n, (km, p) in enumerate(zip(track.waypoint_km, points[1:-1]))]
@@ -451,9 +521,7 @@ def build_steps(grid, track, plan, points, veh, prefs, real_legs=None):
         km, pct, minutes = km + back[0] + out[0], pct + back[1] + out[1], minutes + back[2] + out[2]
         back = out
         if real_legs:
-            real_km, real_min = real_legs[n]
-            pct = pct * real_km / km if km > 0.05 else real_km * veh["consumption"] / veh["bat"]
-            km, minutes = real_km, real_min
+            km, minutes, pct = real_legs[n]
         bat -= pct
         s.update(arrive=bat, drive_km=km, drive_min=minutes)
         if s["kind"] == "charge":
@@ -466,16 +534,21 @@ def build_steps(grid, track, plan, points, veh, prefs, real_legs=None):
     return steps
 
 
-def along_coast(a, b):
-    """Các điểm trên trục ven biển nằm giữa hai nơi, theo chiều đi. Chuyến ngắn thì trả về rỗng."""
-    between = [c for c in COAST if min(a[0], b[0]) + 0.1 < c[0] < max(a[0], b[0]) - 0.1]
+def along(axis, a, b):
+    """Các điểm của một trục Bắc - Nam nằm giữa hai nơi, theo chiều đi. Chuyến ngắn thì trả về rỗng."""
+    between = [c for c in axis if min(a[0], b[0]) + 0.1 < c[0] < max(a[0], b[0]) - 0.1]
     if len(between) < 2:
         return []
     chain = [a, *(between if a[0] < b[0] else between[::-1]), b]
-    # Vòng quá xa, như TP.HCM đi Pleiku, thì cứ đi thẳng
-    if sum(float(haversine_km(*p, *q)) for p, q in zip(chain[:-1], chain[1:])) > 1.4 * float(haversine_km(*a, *b)):
+    if sum(float(haversine_km(*p, *q)) for p, q in zip(chain[:-1], chain[1:])) > AXIS_DETOUR * float(haversine_km(*a, *b)):
         return []
     return chain[1:-1]
+
+
+def track_km(line):
+    """Tổng khoảng cách dọc một đường gấp khúc."""
+    p = np.array(line, float)
+    return float(haversine_km(p[:-1, 0], p[:-1, 1], p[1:, 0], p[1:, 1]).sum())
 
 
 def merge_legs(lines, legs, counts):
@@ -488,39 +561,48 @@ def merge_legs(lines, legs, counts):
     return out_lines, out_legs
 
 
-def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, elevation=None):
+def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, terrain=None):
     """Tìm lộ trình. Trả dict kết quả hoặc None nếu không đi được.
 
     road(points): hàm hỏi máy chủ bản đồ, trả {"lines", "legs", "not_avoided"} hoặc None khi
     không kết nối được. Khi đó tuyến được ước tính bằng A* trên lưới khối.
     """
     points = [tuple(start)] + [tuple(w) for w in waypoints] + [tuple(end)]
-    avoid_highway = prefs.get("avoid_highway", False)
-    lowland = prefs["opt"] != "DIST"      # muốn ngắn nhất thì chấp nhận đường núi
     pairs = list(zip(points[:-1], points[1:]))
-    coast = [along_coast(a, b) for a, b in pairs]
-    counts = [len(c) + 1 for c in coast]
-    by_coast = [p for (a, _), c in zip(pairs, coast) for p in [a, *c]] + [points[-1]]
-
-    base = road(points) if road else None
-    mains = [base] if base else []        # các tuyến chính theo máy chủ bản đồ, thử lần lượt
-    if base and any(coast):
-        other = road(by_coast)
-        if other:
-            lines, legs = merge_legs(other["lines"], other["legs"], counts)
-            other = dict(other, lines=lines, legs=legs)
-            minutes, fastest = (sum(m for _, m in x["legs"]) for x in (other, base))
-            mains.insert(0 if lowland and minutes <= COAST_SLOWER * fastest else 1, other)
-
+    avoid_highway = prefs.get("avoid_highway", False)
+    mode = prefs["opt"]
+    started = time.monotonic()
     stats = {}
+
+    def road_via(between):
+        """Đường thật đi qua thêm các điểm between (mỗi chặng một danh sách), gộp lại theo từng chặng."""
+        got = road([p for (a, _), more in zip(pairs, between) for p in [a, *more]] + [points[-1]])
+        if got:
+            lines, legs = merge_legs(got["lines"], got["legs"], [len(more) + 1 for more in between])
+            got = dict(got, lines=lines, legs=legs)
+        return got
+
+    def leaves_vietnam(lines):
+        if not terrain:
+            return False
+        t = Track(lines, [track_km(line) for line in lines], veh)
+        return terrain.abroad(t.lat, t.lon).sum() * STEP_KM > 3
 
     def drive(track, lines, plan, main=None):
         """Hỏi lại đường thật đi qua đúng các trạm đã chọn, rồi tính lại pin từng chặng."""
         steps = build_steps(grid, track, plan, points, veh, prefs)
-        through = road([(s["lat"], s["lon"]) for s in steps]) if base and plan[1] else main
+        through = main
+        if online and plan[1]:
+            through = road([(s["lat"], s["lon"]) for s in steps])
+        elif online and not main:
+            # Không cần sạc nhưng đường thẳng không dùng được: đi qua vài khối trên tuyến ước tính
+            through = road_via([line[1:-1][::max(1, len(line) // 5)] for line in lines]) if len(lines) == len(pairs) else None
+        through = through or main
         if through:
-            steps = build_steps(grid, track, plan, points, veh, prefs, through["legs"])
-        return {"steps": steps, "real_road": bool(through), "not_avoided": (through or main or {}).get("not_avoided", []),
+            legs = [(km, minutes, float(Track([line], [max(km, 0.01)], veh, terrain=terrain).pct[-1]))
+                    for line, (km, minutes) in zip(through["lines"], through["legs"])]
+            steps = build_steps(grid, track, plan, points, veh, prefs, legs)
+        return {"steps": steps, "real_road": bool(through), "not_avoided": (through or {}).get("not_avoided", []),
                 # Có đường thật thì mỗi phần tử ứng với một chặng trong steps
                 "lines": through["lines"] if through else lines}
 
@@ -545,67 +627,98 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, elevat
             extra += missing + 1.0   # đường thật dài hơn dự tính: chừa thêm pin rồi tìm lại
         return None
 
+    def total_up(result):
+        steps = result["steps"]
+        charges = [s for s in steps if s["kind"] == "charge"]
+        km = sum(s["drive_km"] for s in steps)
+        line = [p for part in result["lines"] for p in part]
+        paid = [{"km": at, "name": t["name"], "price": t["p1"] if veh.get("toll_class", 1) == 1 else t["p2"]}
+                for at, t in tolls_on(Track([line], [max(km, 0.1)], veh), tolls)]
+        result.update(km=km, tolls=paid, charges=len(charges),
+                      drive_min=sum(s["drive_min"] for s in steps), charge_min=sum(s["charge_min"] for s in charges),
+                      charge_cost=sum(s["cost"] for s in charges), toll_cost=sum(t["price"] for t in paid))
+        return result
+
+    def score(r):
+        """Điểm của cả chuyến theo điều người lái ưu tiên, thấp là tốt."""
+        minutes = r["drive_min"] + r["charge_min"]
+        if mode == "DIST":
+            return r["km"]
+        if mode == "COST":
+            return r["charge_cost"] + r["toll_cost"] + minutes * COST_PER_MINUTE + r["km"] * COST_PER_KM
+        return minutes + (1e5 * r["charges"] if mode == "MIN_CHARGES" else 0)
+
+    def at_least(main):
+        """Cận dưới của score khi đi theo tuyến này: chưa tính sạc và thu phí."""
+        km, minutes = (0.97 * sum(x) for x in zip(*main["legs"]))    # 3% là phần rẽ vào các điểm của trục
+        return {"DIST": km, "COST": minutes * COST_PER_MINUTE + km * COST_PER_KM, "TIME": minutes}.get(mode, 0)
+
     @functools.lru_cache(None)
     def main_track(n):
-        return Track(mains[n]["lines"], [km for km, _ in mains[n]["legs"]], veh, avoid_highway, elevation)
+        return Track(mains[n]["lines"], [km for km, _ in mains[n]["legs"]], veh, avoid_highway, terrain)
 
-    def by_main_road(safe):
-        return next(filter(None, (solve(main_track(n), main["lines"], safe, main) for n, main in enumerate(mains))), None)
+    def by_mains(safe, which):
+        """Tính trọn chuyến trên từng tuyến chính rồi lấy tuyến tốt nhất."""
+        best = None
+        for n in which:
+            if best and (at_least(mains[n]) >= score(best) or time.monotonic() - started > SEARCH_SECONDS):
+                continue
+            result = solve(main_track(n), mains[n]["lines"], safe, mains[n])
+            if result and (which is abroad or not leaves_vietnam(result["lines"])):
+                result = total_up(result)
+                if best is None or score(result) < score(best):
+                    best = result
+        return best
 
     def by_blocks(safe):
         """Tuyến ước tính đi theo chuỗi khối có trạm."""
-        via = by_coast if lowland else points
-        lines = [block_corridor(grid, a, b) for a, b in zip(via[:-1], via[1:])]
+        lines = [block_corridor(grid, a, b) for a, b in pairs]
         if any(line is None for line in lines):
             return None
-        legs = [(ROAD_FACTOR * sum(float(haversine_km(*p, *q)) for p, q in zip(line[:-1], line[1:])),) for line in lines]
-        lines, legs = merge_legs(lines, legs, counts if lowland else [1] * len(pairs))
-        legs = [km for km, in legs]
-        result = solve(Track(lines, legs, veh, avoid_highway, elevation), lines, safe)
-        if not result or not base or not result["real_road"]:
-            return result
-        # Đã biết đường thật qua các trạm đó, chọn lại trạm một lần trên đúng đường này
-        lines, legs, new_leg = [], [], True
-        for s, line in zip(result["steps"][1:], result["lines"]):
-            if new_leg:
-                lines.append(list(line))
-                legs.append(0.0)
-            else:
-                lines[-1] += line
-            legs[-1] += s["drive_km"]
-            new_leg = s["kind"] == "waypoint"
-        return solve(Track(lines, legs, veh, avoid_highway, elevation), lines, safe) or result
+        legs = [ROAD_FACTOR * track_km(line) for line in lines]
+        result = solve(Track(lines, legs, veh, avoid_highway, terrain), lines, safe)
+        if result and online and result["real_road"] and any(s["kind"] == "charge" for s in result["steps"]):
+            # Đã biết đường thật qua các trạm đó, chọn lại trạm một lần trên đúng đường này
+            lines, legs, new_leg = [], [], True
+            for s, line in zip(result["steps"][1:], result["lines"]):
+                if new_leg:
+                    lines.append(list(line))
+                    legs.append(0.0)
+                else:
+                    lines[-1] += line
+                legs[-1] += s["drive_km"]
+                new_leg = s["kind"] == "waypoint"
+            result = solve(Track(lines, legs, veh, avoid_highway, terrain), lines, safe) or result
+        return result and total_up(result)
 
-    # Đường ngắn nhất có khi vắng trạm sạc, như TP.HCM đi Hà Nội bị dẫn qua Lào.
-    # Khi đó chọn trạm dọc chuỗi khối có trạm rồi hỏi đường thật đi qua các trạm đó.
+    base = road(points) if road else None
+    online = base is not None
+    mains, asked = [base] if base else [], []
+    for axis in AXES if online else ():
+        between = [along(axis, a, b) for a, b in pairs]
+        if any(between) and between not in asked:
+            asked.append(between)
+            mains += filter(None, [road_via(between)])
+    # Tuyến lấn sang Lào, Campuchia hay Trung Quốc thì để cuối cùng, vì xe không tự ý qua cửa khẩu được
+    order = sorted(range(len(mains)), key=lambda n: at_least(mains[n]))
+    abroad = [n for n in order if leaves_vietnam(mains[n]["lines"])]
+    order = [n for n in order if n not in abroad]
+
+    # Trên mọi tuyến chính đều vắng trạm sạc thì chọn trạm dọc chuỗi khối có trạm rồi hỏi đường thật qua các trạm đó
+    levels = list(dict.fromkeys((float(prefs["safe"]), min(float(prefs["safe"]), EMERGENCY_SAFE))))
     result = None
-    for safe in dict.fromkeys((float(prefs["safe"]), min(float(prefs["safe"]), EMERGENCY_SAFE))):
-        result = by_main_road(safe) or by_blocks(safe)
-        if result:
-            result["emergency"] = safe < prefs["safe"]
-            break
-    if result is None:
-        return None
-
-    line = [p for part in result["lines"] for p in part]
-    total_km = sum(s["drive_km"] for s in result["steps"])
-    result["tolls"] = [{"km": km, "name": t["name"], "price": t["p1"] if veh.get("toll_class", 1) == 1 else t["p2"]}
-                       for km, t in tolls_on(Track([line], [max(total_km, 0.1)], veh), tolls)]
-    charges = [s for s in result["steps"] if s["kind"] == "charge"]
-    result.update(
-        km=total_km,
-        drive_min=sum(s["drive_min"] for s in result["steps"]),
-        charge_min=sum(s["charge_min"] for s in charges),
-        charge_cost=sum(s["cost"] for s in charges),
-        toll_cost=sum(t["price"] for t in result["tolls"]),
-        charges=len(charges),
-        expanded=stats.get("expanded", 0),
-    )
+    for find in (lambda safe: by_mains(safe, order) or by_blocks(safe), lambda safe: by_mains(safe, abroad)):
+        for safe in levels:
+            result = result or find(safe)
+            if result and "emergency" not in result:
+                result["emergency"] = safe < prefs["safe"]
+    if result:
+        result.update(expanded=stats.get("expanded", 0), compared=len(mains), abroad=leaves_vietnam(result["lines"]))
     return result
 
 
 # ==============================================================================
-# MÁY CHỦ BẢN ĐỒ (OSRM) VÀ ĐỘ CAO
+# MÁY CHỦ BẢN ĐỒ (OSRM)
 # ==============================================================================
 def make_osrm_road(fetch, base_url, avoid_highway=False, avoid_toll=False):
     """Tạo hàm road(points) dùng cho find_route.
@@ -632,7 +745,9 @@ def make_osrm_road(fetch, base_url, avoid_highway=False, avoid_toll=False):
                 route = data["routes"][0]
                 line = [(lat, lon) for lon, lat in route["geometry"]["coordinates"]]
                 legs = [(leg["distance"] / 1000.0, leg["duration"] / 60.0) for leg in route["legs"]]
-                return {"lines": split_line(line, [km for km, _ in legs]), "legs": legs,
+                lines = split_line(line, [km for km, _ in legs])
+                legs = [(km, curve_minutes(part, km, minutes)) for part, (km, minutes) in zip(lines, legs)]
+                return {"lines": lines, "legs": legs,
                         "not_avoided": [n for n in wanted if n not in exclude]}
         return None
 
@@ -648,14 +763,3 @@ def split_line(line, leg_km):
     cut = np.cumsum(leg_km) / max(sum(leg_km), 1e-9) * d[-1]
     idx = [0] + [int(np.abs(d - c).argmin()) for c in cut[:-1]] + [len(line) - 1]
     return [line[a:b + 1] if b > a else [line[a], line[min(a + 1, len(line) - 1)]] for a, b in zip(idx[:-1], idx[1:])]
-
-
-def make_elevation(fetch, max_points=100):
-    """Tạo hàm lấy độ cao dọc tuyến bằng một yêu cầu, thay cho việc hỏi độ cao từng trạm."""
-    def elevation(lat, lon):
-        pick = np.unique(np.linspace(0, len(lat) - 1, min(max_points, len(lat))).astype(int))
-        data = fetch([{"latitude": round(float(lat[i]), 5), "longitude": round(float(lon[i]), 5)} for i in pick])
-        if not data or len(data.get("results", [])) != len(pick):
-            return None
-        return np.interp(np.arange(len(lat)), pick, [float(x["elevation"]) for x in data["results"]])
-    return elevation

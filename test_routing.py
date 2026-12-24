@@ -2,6 +2,7 @@
 import os
 import time
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -13,6 +14,7 @@ HCM, HN, DN = (10.7769, 106.7009), (21.0285, 105.8542), (16.0544, 108.2022)
 DL, NT, CT, SP = (11.9404, 108.4583), (12.2388, 109.1967), (10.0452, 105.7469), (22.3364, 103.8438)
 TRIPS = [(HCM, CT, []), (HCM, DL, []), (HCM, NT, []), (HCM, DN, []), (HCM, HN, []), (HN, SP, []), (HCM, DN, [DL])]
 MODES = ("TIME", "COST", "DIST", "MIN_CHARGES")
+LAND = R.Terrain(os.path.join(HERE, "dia_hinh.json"))
 GRID = R.StationGrid(R.load_stations(os.path.join(HERE, "Trạm sạc.json")))
 
 
@@ -42,7 +44,7 @@ class FakeOsrm:
 
 
 class RouteTest(unittest.TestCase):
-    def check(self, route, veh, p):
+    def check(self, route, veh, p, slope=False):
         """Tự tính lại pin từng chặng, không dùng số của thuật toán."""
         self.assertIsNotNone(route)
         steps = route["steps"]
@@ -50,6 +52,10 @@ class RouteTest(unittest.TestCase):
         level = p["bat"]
         for s in steps[1:]:
             self.assertLess(s["arrive"], level + 1e-6)
+            if slope:      # có độ cao thì đoạn xuống dốc tốn ít hơn đường bằng
+                self.assertGreaterEqual(s["arrive"], p["safe"] - 0.51)
+                level = s.get("charge_to", s["arrive"])
+                continue
             flat = s["drive_km"] * veh["consumption"] / veh["bat"]   # đường bằng, chưa tính đèo dốc
             self.assertLessEqual(s["arrive"], level - flat + 1.0)
             self.assertGreaterEqual(s["arrive"], p["safe"] - 0.51)
@@ -97,17 +103,43 @@ class RouteTest(unittest.TestCase):
             if s["kind"] == "charge":
                 self.assertGreater(s["charge_min"], 0)
 
-    def test_prefers_coast_over_highlands(self):
-        """TP.HCM đi Hà Nội bám ven biển như bản đồ thường dẫn, trừ khi người lái muốn đường ngắn nhất."""
-        for road in (None, R.make_osrm_road(FakeOsrm(), "http://x")):
-            for a, b in ((HCM, HN), (HN, HCM)):
+    def test_picks_the_better_road(self):
+        """Đường núi hay ven biển đều được, miễn là cả chuyến (chạy và sạc) tốt nhất theo chế độ đang chọn."""
+        class Speeds(FakeOsrm):
+            def __init__(self, coast, highland):
+                super().__init__()
+                self.coast, self.highland = coast, highland
+
+            def __call__(self, url, params):
+                data = super().__call__(url, params)
+                pts = np.array(data["routes"][0]["geometry"]["coordinates"])
+                line = [(la, lo) for lo, la in pts]
+                parts = R.split_line(line, [leg["distance"] / 1000 for leg in data["routes"][0]["legs"]])
+                for leg, part in zip(data["routes"][0]["legs"], parts):
+                    lat, lon = np.array(part).T
+                    hill = ((lat > 11.8) & (lat < 15) & (lon < 108.6)).mean()
+                    speed = self.highland * hill + self.coast * (1 - hill)
+                    leg["duration"] = leg["distance"] / 1000 / speed * 3600
+                return data
+
+        def west(route):
+            line = np.array([q for part in route["lines"] for q in part])
+            return line[(line[:, 0] > 12.3) & (line[:, 0] < 14.5), 1].min() < 108.5
+
+        for coast, highland, inland in ((75, 40, False), (60, 80, True)):
+            for a, b in ((HCM, HN), (HN, HCM), (HCM, DN)):
                 p = prefs()
-                route = R.find_route(GRID, [], a, b, [], VF_E34, p, road=road)
-                self.check(route, VF_E34, p)
-                line = np.array([q for part in route["lines"] for q in part])
-                south = line[(line[:, 0] > 12.3) & (line[:, 0] < 15.0)]
-                self.assertGreater(south[:, 1].min(), 108.6)     # Tây Nguyên nằm phía tây kinh tuyến này
-        self.assertEqual(R.along_coast(HCM, DL), [])
+                go = lambda: R.find_route(GRID, [], a, b, [], VF_E34, p, terrain=LAND,
+                                          road=R.make_osrm_road(Speeds(coast, highland), "http://x"))
+                route = go()
+                self.check(route, VF_E34, p, slope=True)
+                self.assertEqual(west(route), inland, (coast, highland, a, b))
+                # Đi riêng từng trục thì không trục nào nhanh hơn
+                for axis in R.AXES:
+                    with mock.patch.object(R, "AXES", (axis,)):
+                        other = go()
+                    self.assertLessEqual(route["drive_min"] + route["charge_min"], other["drive_min"] + other["charge_min"] + 1e-6)
+        self.assertEqual([R.along(axis, HCM, DL) for axis in R.AXES], [[], []])
 
     def test_no_charge_when_not_needed(self):
         near = (10.9574, 106.8427)  # Biên Hòa
@@ -169,12 +201,45 @@ class OsrmTest(unittest.TestCase):
         route = R.find_route(GRID, [], HCM, CT, [], VF_E34, prefs(), road=R.make_osrm_road(lambda u, p: None, "http://x"))
         self.assertFalse(route["real_road"])
 
-    def test_elevation_raises_consumption(self):
-        high = R.make_elevation(lambda pts: {"results": [{"elevation": 1500} for _ in pts]})
-        flat = R.find_route(GRID, [], HCM, NT, [], VF_E34, prefs())
-        hill = R.find_route(GRID, [], HCM, NT, [], VF_E34, prefs(), elevation=high)
-        self.assertGreater(hill["charge_cost"], flat["charge_cost"])
-        self.assertIsNone(R.make_elevation(lambda pts: None)(np.array([10.0]), np.array([106.0])))
+    def test_mountain_bends_take_longer(self):
+        straight = [(12.0 + i * 0.001, 108.0) for i in range(200)]
+        bends = [(12.0 + i * 0.001, 108.0 + 0.001 * (i % 2)) for i in range(200)]
+        self.assertAlmostEqual(R.curve_minutes(straight, 22, 20), 20, places=6)
+        self.assertGreater(R.curve_minutes(bends, 31, 25), 35)
+
+
+class TerrainTest(unittest.TestCase):
+    def test_heights(self):
+        for name, place, metres in (("TP.HCM", HCM, 5), ("Hà Nội", HN, 8), ("Đà Lạt", DL, 1500), ("Pleiku", (13.98, 108.0), 760),
+                                    ("Buôn Ma Thuột", (12.68, 108.04), 480), ("Sa Pa", SP, 1550)):
+            self.assertAlmostEqual(float(LAND.height(*place)), metres, delta=200, msg=name)
+
+    def test_only_climbing_costs_more(self):
+        km = np.arange(0.0, 101.0)
+        used = lambda h: float((R.slope_factors(np.asarray(h, float), km, VF_E34)[1:]).sum())
+        self.assertAlmostEqual(used(np.full(101, 5)), 100)
+        self.assertAlmostEqual(used(np.full(101, 800)), 100)                       # cao nguyên bằng phẳng
+        up, down = used(np.linspace(0, 1500, 101)), used(np.linspace(1500, 0, 101))
+        self.assertGreater(up, 140)
+        self.assertLess(down, 100)
+        self.assertGreater(up + down, 200)                                          # lên rồi xuống vẫn lỗ
+
+    def test_borders(self):
+        self.assertTrue(LAND.abroad([17.97, 11.56, 15.12, 22.8], [102.6, 104.92, 105.8, 108.3]).all())
+        self.assertEqual(int(LAND.abroad(GRID.lat, GRID.lon).sum()), 0)
+
+    def test_big_battery_does_not_cut_through_laos(self):
+        laos = [HCM, (13.0, 105.9), (15.1, 105.8), (17.4, 104.8), (18.3, 103.8), (20.0, 103.0), HN]
+
+        class Laos(FakeOsrm):
+            def __call__(self, url, params):
+                if url.count(";") > 1:
+                    return super().__call__(url, params)
+                return {"code": "Ok", "routes": [{"geometry": {"coordinates": [[lo, la] for la, lo in laos]},
+                                                  "legs": [{"distance": 1493e3, "duration": 68382}]}]}
+        huge = dict(VF_E34, bat=420.0)
+        route = R.find_route(GRID, [], HCM, HN, [], huge, prefs(bat=100), road=R.make_osrm_road(Laos(), "http://x"), terrain=LAND)
+        self.assertFalse(route["abroad"])
 
 
 class TollTest(unittest.TestCase):

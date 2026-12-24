@@ -2,24 +2,24 @@
 import os
 import time
 
-import requests
 from openpyxl import load_workbook
 
-from net import HEADERS, get_json, or_none
-from routing import StationGrid, find_route, haversine_km, load_stations, make_elevation, make_osrm_road
+from net import get_json, or_none
+from routing import StationGrid, Terrain, find_route, haversine_km, load_stations, make_osrm_road
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIONS_JSON = os.path.join(APP_DIR, "Trạm sạc.json")
 TOLLS_XLSX = os.path.join(APP_DIR, "Tram_Thu_Phi.xlsx")
+TERRAIN = Terrain(os.path.join(APP_DIR, "dia_hinh.json"))
 OSRM_BASE = "https://router.project-osrm.org"
-ELEVATION_URL = "https://api.open-elevation.com/api/v1/lookup"
 
+# mass: khối lượng xe không tải (kg), dùng để tính pin khi leo dốc. VF 8 là số gần đúng.
 VEHICLE_DB = {
-    "VF e34": {"bat": 42.0, "range": 285, "charge_rate": 60, "consumption": 14.7, "toll_class": 1},
-    "VF 5":   {"bat": 37.2, "range": 300, "charge_rate": 60, "consumption": 12.4, "toll_class": 1},
-    "VF 6":   {"bat": 59.6, "range": 399, "charge_rate": 100, "consumption": 14.9, "toll_class": 1},
-    "VF 8":   {"bat": 87.7, "range": 471, "charge_rate": 150, "consumption": 18.6, "toll_class": 2},
-    "VF 9 (Eco)": {"bat": 92.0, "range": 438, "charge_rate": 150, "consumption": 21.0, "toll_class": 2},
+    "VF e34": {"bat": 42.0, "range": 285, "charge_rate": 60, "consumption": 14.7, "mass": 1490, "toll_class": 1},
+    "VF 5":   {"bat": 37.2, "range": 300, "charge_rate": 60, "consumption": 12.4, "mass": 1340, "toll_class": 1},
+    "VF 6":   {"bat": 59.6, "range": 399, "charge_rate": 100, "consumption": 14.9, "mass": 1600, "toll_class": 1},
+    "VF 8":   {"bat": 87.7, "range": 471, "charge_rate": 150, "consumption": 18.6, "mass": 2500, "toll_class": 2},
+    "VF 9 (Eco)": {"bat": 92.0, "range": 438, "charge_rate": 150, "consumption": 21.0, "mass": 2911, "toll_class": 2},
 }
 
 LOCATIONS = {
@@ -62,12 +62,6 @@ def load_tolls():
     return tolls
 
 
-def post_elevation(locations):
-    r = requests.post(ELEVATION_URL, json={"locations": locations}, headers=HEADERS, timeout=6)
-    r.raise_for_status()
-    return r.json()
-
-
 # ==============================================================================
 # TÌM ĐƯỜNG
 # ==============================================================================
@@ -85,6 +79,8 @@ def route_notes(route, trip):
         notes.append("Không giữ được pin trên mức an toàn suốt chuyến. Có đoạn pin xuống thấp hơn, chỉ nên đi khi cần gấp.")
     if not route['real_road']:
         notes.append("Chưa kết nối được máy chủ bản đồ, nên tuyến và số km chỉ là ước tính.")
+    if route['abroad']:
+        notes.append("Tuyến này có đoạn đi qua nước láng giềng. Bạn thêm một điểm ghé trong nước để đổi tuyến.")
     if "toll" in route['not_avoided']:
         notes.append("Máy chủ bản đồ không hỗ trợ tránh trạm thu phí, tuyến này vẫn có thể đi qua.")
     if "motorway" in route['not_avoided']:
@@ -96,14 +92,14 @@ def same_place(trip):
     return float(haversine_km(*trip['start'][1], *trip['end'][1])) < 0.3
 
 
-def search(grid, tolls, trip, fetch=get_json, fetch_elevation=post_elevation):
+def search(grid, tolls, trip, fetch=get_json):
     """Trong trip, điểm đi, điểm đến và mỗi điểm ghé là một cặp (tên, (vĩ độ, kinh độ))."""
     started = time.time()
     route = find_route(
         grid, tolls, trip['start'][1], trip['end'][1], [point for _, point in trip['waypoints']],
         VEHICLE_DB[trip['car']], trip,
         road=make_osrm_road(or_none(fetch), OSRM_BASE, trip['avoid_highway'], trip['avoid_toll']),
-        elevation=make_elevation(or_none(fetch_elevation)))
+        terrain=TERRAIN)
     if route:
         route.update(start_name=trip['start'][0], end_name=trip['end'][0],
                      waypoints=[name for name, _ in trip['waypoints']], car=trip['car'],
