@@ -71,8 +71,8 @@ def answer(query):
     route = search(GRID, TOLLS, trip)
     if not route:
         return 422, NO_ROUTE, "no-store"
-    # Tuyến ước tính lúc mất kết nối thì không lưu, để lần sau hỏi lại đường thật
-    return 200, render(route_data(GRID, route)), DAY if route["real_road"] else "no-store"
+    # Kết quả ước tính lúc máy chủ bản đồ chính không trả lời thì không lưu, để lần sau hỏi lại đường thật
+    return 200, render(route_data(GRID, route)), DAY if route["real_road"] and not route["rough_time"] else "no-store"
 
 
 class handler(BaseHTTPRequestHandler):

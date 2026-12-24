@@ -9,7 +9,7 @@ import planner
 import places
 from api import place as web_place
 from api import route as web
-from test_routing import FakeOsrm
+from test_routing import FakeOsrm, FakeValhalla
 
 FAKE = FakeOsrm(supported=("motorway",))
 BASE = {"start": ["TP. Hồ Chí Minh"], "end": ["Đà Nẵng"], "car": ["VF e34"], "bat": ["80"], "gentle": ["1"]}
@@ -29,7 +29,7 @@ class WebTest(unittest.TestCase):
         self.assertIn('"mode":"overview"', page)
 
     def test_route_is_cached(self):
-        code, page, cache = ask(via=["Đà Lạt"])
+        code, page, cache = ask(fetch=FakeValhalla(), via=["Đà Lạt"])
         self.assertEqual((code, cache), (200, web.DAY))
         self.assertIn('"kind":"waypoint"', page)
 
@@ -37,6 +37,9 @@ class WebTest(unittest.TestCase):
         code, page, cache = ask(fetch=lambda url, params: None)
         self.assertEqual((code, cache), (200, "no-store"))
         self.assertIn('"real_road":false', page)
+        code, page, cache = ask()          # chỉ còn máy chủ dự phòng trả lời
+        self.assertEqual((code, cache), (200, "no-store"))
+        self.assertIn("máy chủ dự phòng", page)
 
     def test_bad_input(self):
         for bad in ({"start": ["Mặt Trăng"]}, {"bat": ["abc"]}, {"bat": ["500"]}, {"car": ["<b>"]}, {"opt": ["X"]},

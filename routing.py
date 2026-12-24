@@ -60,7 +60,7 @@ MIN_FACTOR = 0.2           # xuống dốc dài vẫn coi như tốn ít nhất 
 CURVE_ACCEL = 2.0
 CURVE_STEP_M = 50.0
 OSRM_SLOWDOWN = 1.5         # OSRM tính quốc lộ ở Việt Nam nhanh gần gấp rưỡi thực tế
-VALHALLA_POINTS = 20        # số điểm tối đa trong một yêu cầu
+VALHALLA_POINTS = 10        # số điểm tối đa máy chủ này nhận trong một yêu cầu
 SAME_ROAD_KM = 15.0         # tuyến nhanh nhất đã đi sát mọi điểm của một trục thì khỏi hỏi trục đó
 
 MAJOR_CITIES = [(10.7769, 106.7009), (21.0285, 105.8542), (16.0544, 108.2022)]

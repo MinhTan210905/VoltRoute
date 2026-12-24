@@ -234,6 +234,8 @@ class FakeValhalla:
             return FakeOsrm()(url, params)
         ask = json.loads(params["json"])
         self.asked.append(ask)
+        if len(ask["locations"]) > 10:
+            return {"error_code": 150, "error": "Exceeded max locations: 10"}
         if len(self.asked) > self.working:
             return {"error_code": 442, "error": "No path could be found for input"}
         pts = [(q["lat"], q["lon"]) for q in ask["locations"]]
@@ -258,13 +260,13 @@ class ValhallaTest(unittest.TestCase):
         route = R.find_route(GRID, [], HCM, HN, [], VF_E34, p, road=R.make_valhalla_road(server, "http://x"))
         RouteTest().check(route, VF_E34, p)
         self.assertAlmostEqual(route["drive_min"], route["km"], delta=1)
-        self.assertLessEqual(len(server.asked), 9)
+        self.assertLessEqual(len(server.asked), 12)
 
     def test_many_points_are_split(self):
         server = FakeValhalla()
         pts = [(10.8 + i * 0.05, 106.7) for i in range(43)]
         self.assertEqual(len(R.make_valhalla_road(server, "http://x")(pts)["legs"]), 42)
-        self.assertEqual([len(a["locations"]) for a in server.asked], [20, 20, 5])
+        self.assertEqual([len(a["locations"]) for a in server.asked], [10, 10, 10, 10, 7])
 
     def test_avoiding(self):
         server = FakeValhalla(has_highway=False, has_toll=True)
