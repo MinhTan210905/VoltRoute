@@ -163,7 +163,9 @@ $('trip').onsubmit = async e => {
     const r = await fetch('api/route?' + query);
     const text = await r.text();
     if (r.ok) {
-      $('page').srcdoc = text;
+      // Địa chỉ blob giữ nguyên origin của trang, còn srcdoc thì không và MapLibre sẽ không vẽ được
+      URL.revokeObjectURL($('page').src);
+      $('page').src = URL.createObjectURL(new Blob([text], { type: 'text/html;charset=utf-8' }));
       if (narrow.matches) document.querySelector('main').scrollIntoView();
     } else $('error').textContent = r.status < 500 ? text : 'Máy chủ đang lỗi. Bạn thử lại sau ít phút.';
   } catch (err) {

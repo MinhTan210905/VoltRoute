@@ -30,7 +30,7 @@ button { font: inherit; color: inherit; }
 .toggle input { accent-color: var(--road); margin: 0; width: 15px; height: 15px; }
 .mapfail { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--soft); }
 
-.pin { width: 28px; height: 36px; padding: 0; border: 0; background: none; cursor: pointer; }
+.pin { width: 24px; height: 31px; padding: 0; border: 0; background: none; cursor: pointer; }
 .pin svg, .stone svg { display: block; width: 100%; height: 100%; }
 .pin.on { z-index: 3; }
 .pin.on svg { transform: scale(1.25); transform-origin: 50% 100%; }
@@ -50,6 +50,13 @@ button { font: inherit; color: inherit; }
 .facts dt { font-size: 12px; color: var(--soft); white-space: nowrap; }
 .facts dd { margin: 0; font-size: 16px; font-weight: 600; white-space: nowrap; }
 .note { margin: 12px 0 0; padding: 9px 12px; background: #fdf4e0; border-radius: 6px; font-size: 13px; }
+
+.gmaps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; }
+.gmaps span { width: 100%; font-size: 13px; color: var(--soft); }
+.open { flex: 1; padding: 9px 12px; border: 1px solid var(--road); border-radius: 8px; color: var(--road); font-weight: 600; text-align: center;
+  text-decoration: none; white-space: nowrap; }
+.open:hover { background: var(--road); color: #fff; }
+.go { display: inline-block; padding: 4px 0; font-size: 13px; color: var(--road); text-underline-offset: 3px; }
 
 .trip { list-style: none; margin: 0; padding: 16px 20px 24px; }
 .trip li { position: relative; padding-left: 44px; }
@@ -96,6 +103,17 @@ button { font: inherit; color: inherit; }
   <aside class="side" id="side"></aside>
 </div>
 
+<script>
+/* Streamlit nhúng trang này bằng srcdoc, khi đó location.origin là "null" còn luồng phụ của MapLibre có origin thật.
+   MapLibre bỏ qua tin nhắn khác origin nên không vẽ được gì. Ghi "file://" là giá trị mà nó luôn chấp nhận. */
+if (location.origin === 'null' && window.Worker) {
+  const mark = m => { if (m && m.origin) m.origin = 'file://'; return m; };
+  window.Worker = class extends Worker {
+    postMessage(m, ...rest) { super.postMessage(mark(m), ...rest); }
+    addEventListener(type, f, ...rest) { super.addEventListener(type, type === 'message' ? e => { mark(e.data); f(e); } : f, ...rest); }
+  };
+}
+</script>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
 const D = __DATA__;
@@ -173,7 +191,7 @@ const batteryAt = km => between(profile, km, (a, b, t) => a.bat + (b.bat - a.bat
 const placeAt = km => between(path, km, (a, b, t) => [a.c[0] + (b.c[0] - a.c[0]) * t, a.c[1] + (b.c[1] - a.c[1]) * t]);
 
 /* ---------- bản đồ ---------- */
-let map, cursor;
+let map, cursor, moved = false;   // moved: người xem đã tự kéo hoặc phóng bản đồ
 const pins = [];
 const features = rows => ({
   type: 'FeatureCollection',
@@ -225,6 +243,8 @@ function bounds() {
   (isRoute ? path.map(p => p.c) : [[102.6, 8.5], [109.5, 23.3]]).forEach(c => b.extend(c));
   return b;
 }
+// Chừa phía trên nhiều hơn vì cột mốc mọc lên từ điểm neo
+const view = () => ({ padding: isRoute ? { top: 56, bottom: 28, left: 40, right: 40 } : 16 });
 function addLayers() {
   map.addSource('stations', { type: 'geojson', data: features(D.stations) });
   if (isRoute) {
@@ -264,7 +284,7 @@ async function startMap() {
   const fail = text => $('map').replaceWith(el('div', { class: 'mapfail' }, text));
   if (!window.maplibregl) return fail('Chưa tải được bản đồ. Kiểm tra kết nối mạng rồi tải lại trang.');
   try {
-    map = new maplibregl.Map({ container: 'map', style: await baseStyle(), bounds: bounds(), fitBoundsOptions: { padding: isRoute ? 48 : 16 }, dragRotate: false, attributionControl: { compact: true } });
+    map = new maplibregl.Map({ container: 'map', style: await baseStyle(), bounds: bounds(), fitBoundsOptions: view(), dragRotate: false, attributionControl: { compact: true } });
   } catch (e) { return fail('Trình duyệt này không hiện được bản đồ. Lịch trình bên cạnh vẫn dùng được.'); }
   map.touchZoomRotate.disableRotation();
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
@@ -274,7 +294,9 @@ async function startMap() {
     box.onchange = () => map.getLayer('stations') && map.setLayoutProperty('stations', 'visibility', box.checked ? 'visible' : 'none');
     document.querySelector('.mapbox').append(el('label', { class: 'toggle' }, box, 'Trạm sạc nhanh khác gần tuyến'));
   }
-  map.on('load', addLayers);
+  map.on('style.load', addLayers);   // không đợi nền tải xong mới vẽ tuyến
+  map.on('movestart', e => { if (e.originalEvent) moved = true; });
+  new ResizeObserver(() => { map.resize(); if (!moved) map.fitBounds(bounds(), { ...view(), animate: false }); }).observe(document.querySelector('.mapbox'));
 }
 
 /* Chọn một điểm: sáng cả trên bản đồ lẫn trong lịch trình */
@@ -286,6 +308,7 @@ function choose(i, move = true) {
     if (on && !move) b.scrollIntoView({ block: 'nearest' });
   });
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (move && map) moved = true;
   if (move && map) map.flyTo({ center: [stops[i].lon, stops[i].lat], zoom: Math.max(map.getZoom(), 12), animate: !still });
 }
 
@@ -330,7 +353,27 @@ function startChart() {
     if (cursor && map) cursor.setLngLat(placeAt(km)).addTo(map);
   };
   $('chart').onpointerleave = () => { drawChart(); $('reading').textContent = idle; if (cursor) cursor.remove(); };
-  new ResizeObserver(() => { toKm = drawChart(); if (map) map.resize(); }).observe($('chart'));
+  new ResizeObserver(() => { toKm = drawChart(); }).observe($('chart'));
+}
+
+/* ---------- chỉ đường bằng Google Maps ---------- */
+const GMAPS = 'https://www.google.com/maps/dir/?';
+const MAX_VIA = 9;   // Google Maps nhận nhiều nhất 9 điểm giữa đường trong một liên kết
+const at = s => s.lat.toFixed(6) + ',' + s.lon.toFixed(6);
+function gmaps(points) {
+  const q = new URLSearchParams({ api: '1', destination: at(points[points.length - 1]), travelmode: 'driving' });
+  if (points.length > 1) q.set('origin', at(points[0]));   // không có điểm đi thì Google Maps lấy vị trí hiện tại
+  if (points.length > 2) q.set('waypoints', points.slice(1, -1).map(at).join('|'));
+  return GMAPS + q;
+}
+const goLink = (points, text, cls) => el('a', { class: cls, href: gmaps(points), target: '_blank', rel: 'noopener' }, text);
+function wholeTrip() {
+  const parts = [];
+  for (let i = 0; i < stops.length - 1; i += MAX_VIA + 1) parts.push(stops.slice(i, i + MAX_VIA + 2));
+  if (parts.length === 1) return el('div', { class: 'gmaps' }, goLink(parts[0], 'Mở cả chuyến trong Google Maps', 'open'));
+  const name = s => s.kind === 'waypoint' ? s.name : s.label;
+  return el('div', { class: 'gmaps' }, el('span', {}, 'Mở trong Google Maps'),
+    ...parts.map(p => goLink(p, `${name(p[0])} đến ${name(p[p.length - 1])}`, 'open')));
 }
 
 /* ---------- cột lịch trình ---------- */
@@ -364,10 +407,12 @@ function showRoute() {
         el('span', { class: 'row' }, el('span', {}, `Sạc ${num(s.arrive)}% lên ${num(s.charge_to)}%`), el('span', {}, duration(s.charge_min))),
         el('span', { class: 'row' }, el('span', {}, s.power ? num(s.power) + ' kW' : 'Chưa rõ công suất'), el('span', {}, money(s.cost))));
     } else card.append(el('small', {}, s.kind === 'start' ? `Xuất phát với ${num(s.arrive)}% pin` : `Còn ${num(s.arrive)}% pin`));
-    list.append(el('li', {}, mark, card));
+    const item = el('li', {}, mark, card);
+    if (i) item.append(goLink([s], 'Chỉ đường tới đây', 'go'));
+    list.append(item);
   });
   const cost = el('p', { class: 'split' }, `${D.car}. Tiền điện ${money(D.charge_cost)}, thu phí ${money(D.toll_cost)}.`);
-  head.querySelector('.facts').after(cost);
+  head.querySelector('.facts').after(cost, wholeTrip());
   $('side').append(head, list);
 }
 function tollName(name) {

@@ -16,6 +16,7 @@
 - 🚧 **Tránh Trạm Thu Phí & Cao Tốc**: Gửi yêu cầu tránh trạm thu phí (BOT) và cao tốc tới máy chủ bản đồ. Nếu máy chủ không hỗ trợ, ứng dụng sẽ báo.
 - 🎯 **Thêm Điểm Dừng (Waypoints)**: Linh hoạt thêm các địa điểm mong muốn dọc theo tuyến đường.
 - 🗺️ **Bản Đồ và Lịch Trình**: Tuyến tô vàng ở đoạn cần tìm trạm, trạm dừng sạc là cột mốc đánh số, kèm biểu đồ pin dọc đường. Đường đi và số km lấy từ OSRM API, khi mất kết nối thì vẽ tuyến ước tính bằng nét đứt.
+- 🧭 **Chỉ Đường Bằng Google Maps**: Mở cả chuyến hoặc từng điểm dừng trong Google Maps. Google Maps nhận tối đa 9 điểm giữa đường, nên chuyến dài được chia thành nhiều phần.
 
 ---
 
