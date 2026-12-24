@@ -97,6 +97,18 @@ class RouteTest(unittest.TestCase):
             if s["kind"] == "charge":
                 self.assertGreater(s["charge_min"], 0)
 
+    def test_prefers_coast_over_highlands(self):
+        """TP.HCM đi Hà Nội bám ven biển như bản đồ thường dẫn, trừ khi người lái muốn đường ngắn nhất."""
+        for road in (None, R.make_osrm_road(FakeOsrm(), "http://x")):
+            for a, b in ((HCM, HN), (HN, HCM)):
+                p = prefs()
+                route = R.find_route(GRID, [], a, b, [], VF_E34, p, road=road)
+                self.check(route, VF_E34, p)
+                line = np.array([q for part in route["lines"] for q in part])
+                south = line[(line[:, 0] > 12.3) & (line[:, 0] < 15.0)]
+                self.assertGreater(south[:, 1].min(), 108.6)     # Tây Nguyên nằm phía tây kinh tuyến này
+        self.assertEqual(R.along_coast(HCM, DL), [])
+
     def test_no_charge_when_not_needed(self):
         near = (10.9574, 106.8427)  # Biên Hòa
         self.assertEqual(R.find_route(GRID, [], HCM, near, [], VF_E34, prefs())["charges"], 0)

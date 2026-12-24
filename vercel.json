@@ -4,6 +4,10 @@
   "outputDirectory": "public",
   "regions": ["sin1"],
   "functions": {
+    "api/place.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{public/**,.streamlit/**,*.json,*.xlsx,*.csv,*.pdf,main.py,routing.py,planner.py,view.*,cap_nhat_tram_sac.py,test_*.py,README.md}"
+    },
     "api/route.py": {
       "maxDuration": 60,
       "excludeFiles": "{public/**,.streamlit/**,CaoToc.json,TramThuPhi.json,Tram_Sac_EV.xlsx,tram_nghi_sai_vi_tri.csv,*.pdf,main.py,cap_nhat_tram_sac.py,test_*.py,README.md}"

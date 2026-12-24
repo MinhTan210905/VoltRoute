@@ -5,7 +5,8 @@ import time
 import requests
 from openpyxl import load_workbook
 
-from routing import StationGrid, find_route, load_stations, make_elevation, make_osrm_road
+from net import HEADERS, get_json, or_none
+from routing import StationGrid, find_route, haversine_km, load_stations, make_elevation, make_osrm_road
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIONS_JSON = os.path.join(APP_DIR, "Trạm sạc.json")
@@ -37,7 +38,7 @@ MODES = {
     "Ít lần sạc nhất": "MIN_CHARGES",
 }
 
-SAME_PLACE = "Điểm đi và điểm đến đang trùng nhau. Bạn đổi một trong hai rồi tìm lại."
+SAME_PLACE = "Điểm đi và điểm đến đang trùng hoặc quá sát nhau. Bạn đổi một trong hai rồi tìm lại."
 NO_ROUTE = ("Dọc đường không đủ trạm sạc với mức pin này. "
             "Bạn thử tăng pin lúc xuất phát, giảm mức pin an toàn hoặc đổi xe.")
 
@@ -61,31 +62,10 @@ def load_tolls():
     return tolls
 
 
-# ==============================================================================
-# GỌI MÁY CHỦ BẢN ĐỒ
-# ==============================================================================
-def get_json(url, params):
-    # Lỗi 4xx vẫn có JSON mô tả lý do, nên chỉ coi lỗi máy chủ và quá tải là mất kết nối
-    r = requests.get(url, params=params, timeout=15)
-    if r.status_code >= 500 or r.status_code == 429:
-        r.raise_for_status()
-    return r.json()
-
-
 def post_elevation(locations):
-    r = requests.post(ELEVATION_URL, json={"locations": locations}, timeout=6)
+    r = requests.post(ELEVATION_URL, json={"locations": locations}, headers=HEADERS, timeout=6)
     r.raise_for_status()
     return r.json()
-
-
-def or_none(call):
-    """Bọc hàm gọi mạng: mất kết nối thì trả None thay vì báo lỗi."""
-    def safe_call(*args):
-        try:
-            return call(*args)
-        except (requests.RequestException, ValueError):
-            return None
-    return safe_call
 
 
 # ==============================================================================
@@ -112,15 +92,21 @@ def route_notes(route, trip):
     return notes
 
 
+def same_place(trip):
+    return float(haversine_km(*trip['start'][1], *trip['end'][1])) < 0.3
+
+
 def search(grid, tolls, trip, fetch=get_json, fetch_elevation=post_elevation):
+    """Trong trip, điểm đi, điểm đến và mỗi điểm ghé là một cặp (tên, (vĩ độ, kinh độ))."""
     started = time.time()
     route = find_route(
-        grid, tolls, LOCATIONS[trip['start']], LOCATIONS[trip['end']], [LOCATIONS[x] for x in trip['waypoints']],
+        grid, tolls, trip['start'][1], trip['end'][1], [point for _, point in trip['waypoints']],
         VEHICLE_DB[trip['car']], trip,
         road=make_osrm_road(or_none(fetch), OSRM_BASE, trip['avoid_highway'], trip['avoid_toll']),
         elevation=make_elevation(or_none(fetch_elevation)))
     if route:
-        route.update(start_name=trip['start'], end_name=trip['end'], waypoints=trip['waypoints'], car=trip['car'],
+        route.update(start_name=trip['start'][0], end_name=trip['end'][0],
+                     waypoints=[name for name, _ in trip['waypoints']], car=trip['car'],
                      safe=trip['safe'], search_from=trip['search_from'], elapsed=time.time() - started)
         route['notes'] = route_notes(route, trip)
     return route

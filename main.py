@@ -1,7 +1,11 @@
+import inspect
+
 import streamlit as st
 
-from planner import (LOCATIONS, MODES, NO_ROUTE, SAME_PLACE, VEHICLE_DB, charge_target, get_json, load_grid, load_tolls,
-                     post_elevation, search)
+from net import get_json, or_none
+from places import PlacesDown, find_places
+from planner import (LOCATIONS, MODES, NO_ROUTE, SAME_PLACE, VEHICLE_DB, charge_target, load_grid, load_tolls, post_elevation,
+                     same_place, search)
 from view import overview_data, render, route_data
 
 
@@ -16,6 +20,24 @@ def load_data():
 # Lỗi mạng sẽ ném ngoại lệ nên không bị lưu lại
 cached_json = st.cache_data(ttl=86400, max_entries=200, show_spinner=False)(get_json)
 cached_elevation = st.cache_data(ttl=86400, max_entries=200, show_spinner=False)(post_elevation)
+
+
+class UnknownPlace(Exception):
+    """Địa chỉ người dùng nhập không tìm ra, kèm câu báo cho họ."""
+
+
+def locate(text):
+    """Tên có sẵn hoặc địa chỉ tự nhập -> (tên, (vĩ độ, kinh độ))."""
+    if text in LOCATIONS:
+        return text, LOCATIONS[text]
+    try:
+        found = find_places(text or "", or_none(cached_json), final=True)
+    except PlacesDown:
+        raise UnknownPlace("Chưa kết nối được máy chủ địa chỉ. Bạn thử lại sau ít phút hoặc chọn nơi có sẵn trong danh sách.")
+    if not found:
+        raise UnknownPlace(f"Không tìm thấy \"{text}\". Bạn thêm tên quận, tỉnh hoặc dán tọa độ chép từ Google Maps.")
+    best = found[0]
+    return ", ".join(filter(None, (best['name'], best['detail']))), (best['lat'], best['lon'])
 
 
 # ==============================================================================
@@ -64,9 +86,11 @@ def ask_trip():
     places = list(LOCATIONS)
 
     trip = {}
-    trip['start'] = side.selectbox("Điểm đi", places, index=0)
-    trip['end'] = side.selectbox("Điểm đến", places, index=1)
-    trip['waypoints'] = side.multiselect("Ghé qua", places, default=[], placeholder="Không bắt buộc")
+    # Streamlit từ bản 1.45 cho gõ thêm lựa chọn mới, bản cũ hơn chỉ chọn được trong danh sách
+    free = {'accept_new_options': True} if 'accept_new_options' in inspect.signature(st.selectbox).parameters else {}
+    trip['start'] = side.selectbox("Điểm đi", places, index=0, help="Chọn trong danh sách hoặc gõ địa chỉ bất kỳ." if free else None, **free)
+    trip['end'] = side.selectbox("Điểm đến", places, index=1, **free)
+    trip['waypoints'] = side.multiselect("Ghé qua", places, default=[], placeholder="Không bắt buộc", **free)
     trip['car'] = side.selectbox("Xe", list(VEHICLE_DB))
     trip['bat'] = side.slider("Pin lúc xuất phát", 10, 100, 80, step=5, format="%d%%")
     mode = side.selectbox("Ưu tiên", list(MODES))
@@ -108,15 +132,16 @@ def main():
     trip, submit = ask_trip()
 
     if submit:
-        if trip['start'] == trip['end']:
-            st.error(SAME_PLACE)
-        else:
+        try:
             with st.spinner("Đang tìm đường..."):
-                route = search(grid, tolls, trip, cached_json, cached_elevation)
+                trip.update(start=locate(trip['start']), end=locate(trip['end']), waypoints=[locate(x) for x in trip['waypoints']])
+                route = None if same_place(trip) else search(grid, tolls, trip, cached_json, cached_elevation)
             if route:
                 st.session_state['page'] = render(route_data(grid, route))
             else:
-                st.error(NO_ROUTE)
+                st.error(SAME_PLACE if same_place(trip) else NO_ROUTE)
+        except UnknownPlace as e:
+            st.error(str(e))
 
     if 'page' not in st.session_state:
         st.session_state['page'] = render(overview_data(grid))

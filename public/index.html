@@ -27,6 +27,14 @@ output { font-weight: 600; font-variant-numeric: tabular-nums; }
 select { width: 100%; height: 40px; padding: 0 32px 0 12px; border: 1px solid var(--edge); border-radius: 8px; appearance: none;
   background: var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23586762' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center; }
 input[type=range] { display: block; width: 100%; height: 24px; margin: 0; accent-color: var(--road); }
+.pick { position: relative; }
+.pick input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--paper); text-overflow: ellipsis; }
+.pick ul { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); max-height: 300px; overflow-y: auto; margin: 0; padding: 4px;
+  list-style: none; background: var(--paper); border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 6px 20px rgba(20, 40, 34, .16); }
+.pick li { padding: 7px 10px; border-radius: 6px; line-height: 1.35; cursor: pointer; }
+.pick li small { display: block; font-size: 12px; color: var(--soft); }
+.pick li.on { background: var(--ground); }
+.pick li.say { font-size: 13px; color: var(--soft); cursor: default; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; }
 .check input { width: 17px; height: 17px; margin: 0; accent-color: var(--road); }
 .check input:disabled + span { color: var(--soft); }
@@ -43,6 +51,7 @@ summary { padding: 10px 0; font-weight: 500; cursor: pointer; }
 #go:disabled { background: #6d9c8b; cursor: progress; }
 #error { margin: 12px 0 0; padding: 9px 12px; border-radius: 6px; background: #fbe9e9; font-size: 13px; }
 #error:empty { display: none; }
+.course a { color: inherit; }
 .course { margin: 18px 0 0; font-size: 12px; line-height: 1.6; color: var(--soft); }
 main { height: 100vh; padding: 12px; }
 iframe { display: block; width: 100%; height: 100%; border: 0; border-radius: 10px; background: var(--paper); }
@@ -66,15 +75,17 @@ iframe { display: block; width: 100%; height: 100%; border: 0; border-radius: 10
     <div><h1>VoltRoute</h1><span>Tìm đường cho xe điện VinFast</span></div>
   </div>
 
-  <label class="field"><span>Điểm đi</span><select name="start" id="start">
-    <option>TP. Hồ Chí Minh</option><option>Hà Nội</option><option>Đà Nẵng</option><option>Hải Phòng</option>
-    <option>Cần Thơ</option><option>Khánh Hòa (Nha Trang)</option><option>Quảng Ninh (Hạ Long)</option><option>Bình Dương</option>
-    <option>Đồng Nai (Biên Hòa)</option><option>Bắc Ninh</option><option>Đà Lạt</option><option>Sapa</option>
-  </select></label>
-  <label class="field"><span>Điểm đến</span><select name="end" id="end"></select></label>
+  <div class="field">
+    <label for="start">Điểm đi</label>
+    <div class="pick"><input id="start" type="text" autocomplete="off" spellcheck="false" maxlength="200" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="start-list"><ul id="start-list" role="listbox" hidden></ul></div>
+  </div>
+  <div class="field">
+    <label for="end">Điểm đến</label>
+    <div class="pick"><input id="end" type="text" autocomplete="off" spellcheck="false" maxlength="200" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="end-list"><ul id="end-list" role="listbox" hidden></ul></div>
+  </div>
   <div class="field">
     <label for="add">Ghé qua</label>
-    <select id="add"></select>
+    <div class="pick"><input id="add" type="text" autocomplete="off" spellcheck="false" maxlength="200" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="add-list"><ul id="add-list" role="listbox" hidden></ul></div>
     <ul id="chips" aria-label="Các điểm ghé qua"></ul>
   </div>
   <label class="field"><span>Xe</span><select name="car">
@@ -98,34 +109,130 @@ iframe { display: block; width: 100%; height: 100%; border: 0; border-radius: 10
 
   <button id="go" type="submit">Tìm đường</button>
   <p id="error" role="alert"></p>
-  <p class="course">Đồ án môn Trí tuệ nhân tạo, HCMUE<br>GV hướng dẫn: ThS. Võ Hoàng Quân</p>
+  <p class="course">Đồ án môn Trí tuệ nhân tạo, HCMUE<br>GV hướng dẫn: ThS. Võ Hoàng Quân<br>Dữ liệu địa chỉ © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>
 </form>
 <main><iframe id="page" title="Bản đồ và lịch trình" src="api/route"></iframe></main>
 
 <script>
 const $ = id => document.getElementById(id);
-const places = [...$('start').options].map(o => o.text);
+const PLACES = ["TP. Hồ Chí Minh", "Hà Nội", "Đà Nẵng", "Hải Phòng", "Cần Thơ", "Khánh Hòa (Nha Trang)", "Quảng Ninh (Hạ Long)",
+  "Bình Dương", "Đồng Nai (Biên Hòa)", "Bắc Ninh", "Đà Lạt", "Sapa"];
 const MAX_VIA = 5;
-let via = [];
 
-places.forEach(p => $('end').add(new Option(p)));
-$('end').selectedIndex = 1;
+/* ---------- ô nhập địa chỉ ---------- */
+const plain = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
+const known = text => PLACES.filter(p => plain(p).includes(plain(text))).map(name => ({ name }));
+// Nơi có sẵn gửi tên, địa chỉ tự nhập gửi kèm tọa độ
+const code = p => p.lat === undefined ? p.name : `${p.name}@${p.lat},${p.lon}`;
+async function lookUp(text, final, signal) {
+  const r = await fetch('api/place?' + new URLSearchParams({ q: text, ...(final && { final: 1 }) }), { signal });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+function placeBox(id, first, onPick) {
+  const input = $(id), list = $(id + '-list');
+  let chosen = first, rows = [], on = -1, timer, asking;
+  input.value = first ? first.name : '';
+
+  function close() { clearTimeout(timer); if (asking) asking.abort(); list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
+  function mark(i) {
+    on = i;
+    [...list.children].forEach((li, k) => { if (li.className !== 'say') { li.classList.toggle('on', k === i); li.setAttribute('aria-selected', k === i); } });
+    if (i >= 0) { list.children[i].scrollIntoView({ block: 'nearest' }); input.setAttribute('aria-activedescendant', list.children[i].id); }
+    else input.removeAttribute('aria-activedescendant');
+  }
+  function pick(p) {
+    chosen = p;
+    input.value = p.name;
+    input.title = p.detail || '';
+    close();
+    if (onPick) { onPick(p); chosen = null; input.value = input.title = ''; }
+  }
+  function show(found, say) {
+    rows = found;
+    list.replaceChildren(...found.map((p, i) => {
+      const li = document.createElement('li');
+      li.id = `${id}-${i}`;
+      li.setAttribute('role', 'option');
+      li.append(p.name);
+      if (p.detail) { const small = document.createElement('small'); small.textContent = p.detail; li.append(small); }
+      li.onpointerdown = e => e.preventDefault();   // giữ con trỏ trong ô nhập
+      li.onclick = () => pick(p);
+      return li;
+    }));
+    if (say) { const li = document.createElement('li'); li.className = 'say'; li.textContent = say; list.append(li); }
+    list.hidden = !list.children.length;
+    input.setAttribute('aria-expanded', String(!list.hidden));
+    mark(-1);
+  }
+  function suggest() {
+    clearTimeout(timer);
+    if (asking) asking.abort();
+    const text = input.value.trim(), near = known(text);
+    if (text.length < 3) return show(near);
+    show(near, 'Đang tìm địa chỉ...');
+    timer = setTimeout(async () => {
+      const mine = asking = new AbortController();
+      let found = [], say = '';
+      try { found = await lookUp(text, false, mine.signal); }
+      catch (e) { say = 'Chưa tìm được địa chỉ, bạn thử lại sau ít phút.'; }
+      if (mine.signal.aborted) return;
+      if (!say && !found.length && !near.length) say = 'Chưa thấy địa chỉ này. Bạn thêm tên quận, tỉnh hoặc dán tọa độ từ Google Maps.';
+      show([...near, ...found], say);
+    }, 450);
+  }
+  input.oninput = () => { chosen = null; input.title = ''; suggest(); };
+  input.onfocus = () => { input.select(); show(known('')); };
+  input.onclick = () => { if (list.hidden) show(known(chosen ? '' : input.value)); };
+  input.onblur = close;
+  input.onkeydown = e => {
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (list.hidden) show(known(chosen ? '' : input.value));
+      if (rows.length) mark(((e.key === 'ArrowDown' ? on + 1 : on < 0 ? -1 : on - 1) + rows.length) % rows.length);
+    } else if (e.key === 'Enter' && !list.hidden && on >= 0) { e.preventDefault(); pick(rows[on]); }
+  };
+  return {
+    // Chưa bấm chọn gợi ý thì lấy kết quả khớp nhất
+    async value() {
+      const text = input.value.trim();
+      if (chosen || !text) return chosen;
+      const exact = PLACES.find(p => plain(p) === plain(text));
+      let best = exact && { name: exact };
+      if (!best) {
+        let found;
+        try { found = await lookUp(text, true); } catch (e) { throw new Error('Chưa kết nối được máy chủ địa chỉ. Bạn thử lại sau ít phút hoặc chọn nơi có sẵn.'); }
+        best = found[0];
+      }
+      if (!best) throw new Error(`Không tìm thấy "${text}". Bạn thêm tên quận, tỉnh hoặc dán tọa độ chép từ Google Maps.`);
+      pick(best);
+      return best;
+    },
+    hint(text, off) { input.placeholder = text; input.disabled = off; },
+  };
+}
+
+let via = [];
+const start = placeBox('start', { name: PLACES[0] }), end = placeBox('end', { name: PLACES[1] });
+const add = placeBox('add', null, p => { if (!via.some(x => code(x) === code(p))) via.push(p); drawVia(); });
+start.hint('Gõ địa chỉ hoặc chọn', false);
+end.hint('Gõ địa chỉ hoặc chọn', false);
 
 function drawVia() {
-  $('add').replaceChildren(new Option(via.length ? 'Thêm điểm nữa' : 'Không bắt buộc', ''), ...places.filter(p => !via.includes(p)).map(p => new Option(p)));
-  $('add').disabled = via.length >= MAX_VIA;
+  add.hint(via.length >= MAX_VIA ? `Tối đa ${MAX_VIA} điểm` : via.length ? 'Thêm điểm nữa' : 'Không bắt buộc', via.length >= MAX_VIA);
   $('chips').replaceChildren(...via.map(p => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = p;
-    b.setAttribute('aria-label', 'Bỏ ' + p);
+    b.textContent = p.name;
+    b.title = p.detail || '';
+    b.setAttribute('aria-label', 'Bỏ ' + p.name);
     b.onclick = () => { via = via.filter(x => x !== p); drawVia(); };
     const li = document.createElement('li');
     li.append(b);
     return li;
   }));
 }
-$('add').onchange = () => { if ($('add').value) via.push($('add').value); drawVia(); };
 drawVia();
 
 document.querySelectorAll('input[type=range]').forEach(r => {
@@ -155,11 +262,16 @@ addEventListener('resize', fit);
 $('trip').onsubmit = async e => {
   e.preventDefault();
   $('error').textContent = '';
-  const query = new URLSearchParams(new FormData($('trip')));
-  via.forEach(p => query.append('via', p));
   $('go').disabled = true;
   $('go').textContent = 'Đang tìm đường...';
+  const query = new URLSearchParams(new FormData($('trip')));
   try {
+    const from = await start.value(), to = await end.value();
+    if (!from || !to) throw new Error('Bạn nhập điểm đi và điểm đến đã nhé.');
+    await add.value();
+    query.append('start', code(from));
+    query.append('end', code(to));
+    via.forEach(p => query.append('via', code(p)));
     const r = await fetch('api/route?' + query);
     const text = await r.text();
     if (r.ok) {
@@ -169,7 +281,7 @@ $('trip').onsubmit = async e => {
       if (narrow.matches) document.querySelector('main').scrollIntoView();
     } else $('error').textContent = r.status < 500 ? text : 'Máy chủ đang lỗi. Bạn thử lại sau ít phút.';
   } catch (err) {
-    $('error').textContent = 'Không kết nối được. Bạn kiểm tra mạng rồi thử lại.';
+    $('error').textContent = err instanceof TypeError ? 'Không kết nối được. Bạn kiểm tra mạng rồi thử lại.' : err.message;
   }
   $('go').disabled = false;
   $('go').textContent = 'Tìm đường';

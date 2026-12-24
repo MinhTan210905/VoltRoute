@@ -14,6 +14,7 @@
   - **MIN_CHARGES**: Tối thiểu hóa số lần phải dừng lại sạc pin.
 - ⚡ **Quản Lý Trạm Sạc Thông Minh**: Bản đồ trạm sạc VinFast khắp cả nước, phân loại theo công suất (AC, DC, DC Super) và tự động tính toán thời gian sạc pin cần thiết dựa trên mức pin mục tiêu.
 - 🚧 **Tránh Trạm Thu Phí & Cao Tốc**: Gửi yêu cầu tránh trạm thu phí (BOT) và cao tốc tới máy chủ bản đồ. Nếu máy chủ không hỗ trợ, ứng dụng sẽ báo.
+- 🔎 **Nhập Địa Chỉ Bất Kỳ**: Gõ địa chỉ và chọn trong gợi ý, hoặc dán tọa độ, liên kết đầy đủ của Google Maps. Dữ liệu địa chỉ lấy từ OpenStreetMap nên có nơi chưa có số nhà.
 - 🎯 **Thêm Điểm Dừng (Waypoints)**: Linh hoạt thêm các địa điểm mong muốn dọc theo tuyến đường.
 - 🗺️ **Bản Đồ và Lịch Trình**: Tuyến tô vàng ở đoạn cần tìm trạm, trạm dừng sạc là cột mốc đánh số, kèm biểu đồ pin dọc đường. Đường đi và số km lấy từ OSRM API, khi mất kết nối thì vẽ tuyến ước tính bằng nét đứt.
 - 🧭 **Chỉ Đường Bằng Google Maps**: Mở cả chuyến hoặc từng điểm dừng trong Google Maps. Google Maps nhận tối đa 9 điểm giữa đường, nên chuyến dài được chia thành nhiều phần.
@@ -24,11 +25,12 @@
 
 - **Python** (Phiên bản 3.8+)
 - **Streamlit**: Giao diện khi chạy trên máy.
-- **Vercel**: Chạy bản web, gồm một trang HTML và một hàm Python (`api/route.py`).
+- **Vercel**: Chạy bản web, gồm một trang HTML và hai hàm Python (`api/route.py`, `api/place.py`).
 - **MapLibre GL JS**: Bản đồ tương tác, nền [OpenFreeMap](https://openfreemap.org) (dữ liệu OpenStreetMap, không cần API key).
 - **NumPy**: Chia trạm vào lưới khối và tính khoảng cách tới tuyến đường.
 - **openpyxl, Pandas**: Đọc dữ liệu trạm thu phí, làm mới dữ liệu trạm sạc từ file Excel.
 - **OSRM API**: Tìm đường trên mạng lưới giao thông thực tế.
+- **Photon, Nominatim**: Đổi địa chỉ thành tọa độ, không cần API key. Nominatim chỉ được hỏi khi người dùng bấm Tìm đường mà Photon không có kết quả, tối đa 1 yêu cầu mỗi giây theo [quy định sử dụng](https://operations.osmfoundation.org/policies/nominatim/). Đặt biến môi trường `NOMINATIM=0` để tắt. Cả hai là máy chủ cộng đồng, chỉ hợp với lượng dùng nhỏ.
 
 ---
 
@@ -63,9 +65,10 @@ vào [vercel.com/new](https://vercel.com/new), chọn repo này rồi bấm **De
 ```text
 VoltRoute/
 ├── main.py                    # Ứng dụng Streamlit
-├── public/, api/route.py      # Bản web trên Vercel
+├── public/, api/              # Bản web trên Vercel
 ├── vercel.json, requirements.txt  # Cấu hình và thư viện của bản web
 ├── planner.py                 # Danh sách xe, địa điểm, đọc dữ liệu, gọi máy chủ bản đồ (dùng chung)
+├── places.py, net.py          # Tìm tọa độ từ địa chỉ, gọi các máy chủ bên ngoài
 ├── view.py, view.html         # Bản đồ, biểu đồ pin và lịch trình
 ├── .streamlit/config.toml     # Màu giao diện
 ├── routing.py                 # Tìm lộ trình theo khối trạm sạc
@@ -83,7 +86,7 @@ VoltRoute/
 
 ## 🧱 Cách Tìm Đường
 
-1. Lấy một tuyến đường chính đi qua điểm đi, các điểm dừng và điểm đến. Nếu tuyến ngắn nhất không đủ trạm sạc thì đổi sang tuyến đi theo chuỗi khối có trạm.
+1. Lấy một tuyến đường chính đi qua điểm đi, các điểm dừng và điểm đến. Đi xa theo hướng Bắc - Nam thì ưu tiên trục đồng bằng ven biển (quốc lộ 1, cao tốc) thay vì đường lên Tây Nguyên, miễn là không lâu hơn đường nhanh nhất quá 1,3 lần. Riêng chế độ quãng đường ngắn nhất vẫn đi đường núi. Nếu tuyến chính không đủ trạm sạc thì đổi sang tuyến đi theo chuỗi khối có trạm.
 2. Tính pin tụt dần theo từng km trên tuyến. Đoạn đường mà pin còn từ mức "bắt đầu tìm trạm" (40%) xuống ngưỡng an toàn (20%) là một khối.
 3. A* chọn trạm qua từng khối. Mỗi khối chỉ giữ 12 trạm tốt nhất theo chế độ đang chọn, ưu tiên trạm từ 20 kW trở lên và nằm cách tuyến dưới 5 km. Khối nào không có trạm phù hợp thì tìm lùi lại hoặc nới rộng ra.
 4. Hỏi lại số km thật đi qua đúng các trạm đã chọn rồi tính lại pin. Nếu có chặng tụt dưới ngưỡng an toàn thì chừa thêm pin và chọn lại.
@@ -98,12 +101,12 @@ Thời gian tìm đường, không tính thời gian chờ mạng (VF e34, pin 8
 | TP.HCM → Cần Thơ | 1,2 giây | 0,01 giây | 1 → 1 |
 | TP.HCM → Đà Lạt | 2,0 giây | 0,01 giây | 1 → 2 |
 | Hà Nội → Sa Pa | 1,6 giây | 0,02 giây | 1 → 2 |
-| TP.HCM → Đà Nẵng | 20,8 giây | 0,05 giây | 6 → 5 |
+| TP.HCM → Đà Nẵng | 20,8 giây | 0,06 giây | 6 → 7 |
 | TP.HCM → Nha Trang | 87,5 giây | 0,02 giây | 5 → 2 |
-| TP.HCM → Hà Nội | 52,1 giây | 0,16 giây | 11 → 12 |
-| TP.HCM → Đà Lạt → Đà Nẵng | không tìm ra | 0,05 giây | – → 6 |
+| TP.HCM → Hà Nội | 52,1 giây | 0,24 giây | 11 → 14 |
+| TP.HCM → Đà Lạt → Đà Nẵng | không tìm ra | 0,04 giây | – → 7 |
 
-Bản trước tính theo đường chim bay và cho phép tới đích khi pin chỉ còn 5%, bản này tính theo đường bộ và giữ trên ngưỡng an toàn tới tận đích, nên một số chuyến có thêm lần sạc. Phép đo này chạy lúc không có máy chủ bản đồ, km đường bộ là ước tính.
+Bản trước tính theo đường chim bay và cho phép tới đích khi pin chỉ còn 5%, bản này tính theo đường bộ và giữ trên ngưỡng an toàn tới tận đích, lại đi ven biển thay vì cắt qua Tây Nguyên, nên một số chuyến có thêm lần sạc. Phép đo này chạy lúc không có máy chủ bản đồ, km đường bộ là ước tính.
 
 ---
 

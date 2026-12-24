@@ -8,6 +8,7 @@
 
 File này không phụ thuộc Streamlit để chạy kiểm thử được.
 """
+import functools
 import heapq
 import json
 import math
@@ -39,6 +40,12 @@ EMERGENCY_SAFE = 5.0
 HOP_PENALTY_KM = 30.0      # càng nhỏ thì tuyến ước tính càng bám sát chuỗi khối liền nhau
 ROAD_FACTOR = 1.3          # km đường thật so với tổng km giữa các khối trên tuyến ước tính
 TOLL_NEAR_KM = 6.0         # tọa độ trạm thu phí trong file chỉ chính xác cỡ vài km
+
+# Trục đồng bằng ven biển Bắc - Nam (quốc lộ 1 và cao tốc), xếp từ nam ra bắc. Đi xa thì ưu tiên trục này
+# thay vì đường lên Tây Nguyên, miễn là không lâu hơn đường nhanh nhất quá COAST_SLOWER lần.
+COAST = [(10.98, 108.05), (12.26, 109.08), (13.08, 109.27), (13.89, 109.10), (15.13, 108.78),   # Phan Thiết - Quảng Ngãi
+         (16.44, 107.57), (17.46, 106.60), (18.68, 105.66), (19.80, 105.77)]                     # Huế - Thanh Hóa
+COAST_SLOWER = 1.3
 
 MAJOR_CITIES = [(10.7769, 106.7009), (21.0285, 105.8542), (16.0544, 108.2022)]
 
@@ -459,6 +466,28 @@ def build_steps(grid, track, plan, points, veh, prefs, real_legs=None):
     return steps
 
 
+def along_coast(a, b):
+    """Các điểm trên trục ven biển nằm giữa hai nơi, theo chiều đi. Chuyến ngắn thì trả về rỗng."""
+    between = [c for c in COAST if min(a[0], b[0]) + 0.1 < c[0] < max(a[0], b[0]) - 0.1]
+    if len(between) < 2:
+        return []
+    chain = [a, *(between if a[0] < b[0] else between[::-1]), b]
+    # Vòng quá xa, như TP.HCM đi Pleiku, thì cứ đi thẳng
+    if sum(float(haversine_km(*p, *q)) for p, q in zip(chain[:-1], chain[1:])) > 1.4 * float(haversine_km(*a, *b)):
+        return []
+    return chain[1:-1]
+
+
+def merge_legs(lines, legs, counts):
+    """Gộp các đoạn nhỏ thành từng chặng. counts là số đoạn nhỏ của mỗi chặng."""
+    out_lines, out_legs, i = [], [], 0
+    for n in counts:
+        out_lines.append([p for line in lines[i:i + n] for p in line])
+        out_legs.append(tuple(map(sum, zip(*legs[i:i + n]))))
+        i += n
+    return out_lines, out_legs
+
+
 def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, elevation=None):
     """Tìm lộ trình. Trả dict kết quả hoặc None nếu không đi được.
 
@@ -467,50 +496,71 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, elevat
     """
     points = [tuple(start)] + [tuple(w) for w in waypoints] + [tuple(end)]
     avoid_highway = prefs.get("avoid_highway", False)
+    lowland = prefs["opt"] != "DIST"      # muốn ngắn nhất thì chấp nhận đường núi
+    pairs = list(zip(points[:-1], points[1:]))
+    coast = [along_coast(a, b) for a, b in pairs]
+    counts = [len(c) + 1 for c in coast]
+    by_coast = [p for (a, _), c in zip(pairs, coast) for p in [a, *c]] + [points[-1]]
+
     base = road(points) if road else None
+    mains = [base] if base else []        # các tuyến chính theo máy chủ bản đồ, thử lần lượt
+    if base and any(coast):
+        other = road(by_coast)
+        if other:
+            lines, legs = merge_legs(other["lines"], other["legs"], counts)
+            other = dict(other, lines=lines, legs=legs)
+            minutes, fastest = (sum(m for _, m in x["legs"]) for x in (other, base))
+            mains.insert(0 if lowland and minutes <= COAST_SLOWER * fastest else 1, other)
 
     stats = {}
 
-    def drive(track, lines, plan):
+    def drive(track, lines, plan, main=None):
         """Hỏi lại đường thật đi qua đúng các trạm đã chọn, rồi tính lại pin từng chặng."""
         steps = build_steps(grid, track, plan, points, veh, prefs)
-        through = road([(s["lat"], s["lon"]) for s in steps]) if base and plan[1] else base
+        through = road([(s["lat"], s["lon"]) for s in steps]) if base and plan[1] else main
         if through:
             steps = build_steps(grid, track, plan, points, veh, prefs, through["legs"])
-        return {"steps": steps, "real_road": bool(through), "not_avoided": (through or base or {}).get("not_avoided", []),
+        return {"steps": steps, "real_road": bool(through), "not_avoided": (through or main or {}).get("not_avoided", []),
                 # Có đường thật thì mỗi phần tử ứng với một chặng trong steps
                 "lines": through["lines"] if through else lines}
 
-    def solve(track, lines, safe):
+    def solve(track, lines, safe, main=None):
         extra = 0.0
         for _ in range(4):
             plan = next(filter(None, (plan_charges(grid, track, veh, prefs, w, safe, extra, stats)
                                       for w in SEARCH_AREAS)), None)
             if plan is None:
                 return None
-            result = drive(track, lines, plan)
+            result = drive(track, lines, plan, main)
             missing = missing_pct(result["steps"], safe)
             if missing <= 0.5:
                 # Đường thật ngắn hơn dự tính thì có trạm không cần sạc nữa, bỏ trạm đó ra
                 charges = [s for s in result["steps"] if s["kind"] == "charge"]
                 needed = [c for c, s in zip(plan[1], charges) if s["charge_to"] - s["arrive"] >= 1.0]
                 if len(needed) < len(charges):
-                    shorter = drive(track, lines, (plan[0], needed, plan[2]))
+                    shorter = drive(track, lines, (plan[0], needed, plan[2]), main)
                     if missing_pct(shorter["steps"], safe) <= 0.5:
                         return shorter
                 return result
             extra += missing + 1.0   # đường thật dài hơn dự tính: chừa thêm pin rồi tìm lại
         return None
 
+    @functools.lru_cache(None)
+    def main_track(n):
+        return Track(mains[n]["lines"], [km for km, _ in mains[n]["legs"]], veh, avoid_highway, elevation)
+
     def by_main_road(safe):
-        return solve(Track(base["lines"], [km for km, _ in base["legs"]], veh, avoid_highway, elevation), base["lines"], safe)
+        return next(filter(None, (solve(main_track(n), main["lines"], safe, main) for n, main in enumerate(mains))), None)
 
     def by_blocks(safe):
         """Tuyến ước tính đi theo chuỗi khối có trạm."""
-        lines = [block_corridor(grid, a, b) for a, b in zip(points[:-1], points[1:])]
+        via = by_coast if lowland else points
+        lines = [block_corridor(grid, a, b) for a, b in zip(via[:-1], via[1:])]
         if any(line is None for line in lines):
             return None
-        legs = [ROAD_FACTOR * sum(float(haversine_km(*p, *q)) for p, q in zip(line[:-1], line[1:])) for line in lines]
+        legs = [(ROAD_FACTOR * sum(float(haversine_km(*p, *q)) for p, q in zip(line[:-1], line[1:])),) for line in lines]
+        lines, legs = merge_legs(lines, legs, counts if lowland else [1] * len(pairs))
+        legs = [km for km, in legs]
         result = solve(Track(lines, legs, veh, avoid_highway, elevation), lines, safe)
         if not result or not base or not result["real_road"]:
             return result
@@ -530,7 +580,7 @@ def find_route(grid, tolls, start, end, waypoints, veh, prefs, road=None, elevat
     # Khi đó chọn trạm dọc chuỗi khối có trạm rồi hỏi đường thật đi qua các trạm đó.
     result = None
     for safe in dict.fromkeys((float(prefs["safe"]), min(float(prefs["safe"]), EMERGENCY_SAFE))):
-        result = (by_main_road(safe) if base else None) or by_blocks(safe)
+        result = by_main_road(safe) or by_blocks(safe)
         if result:
             result["emergency"] = safe < prefs["safe"]
             break

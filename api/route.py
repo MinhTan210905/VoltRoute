@@ -6,13 +6,26 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from planner import LOCATIONS, MODES, NO_ROUTE, SAME_PLACE, VEHICLE_DB, charge_target, load_grid, load_tolls, search
+from places import MAX_TEXT, in_vietnam
+from planner import (LOCATIONS, MODES, NO_ROUTE, SAME_PLACE, VEHICLE_DB, charge_target, load_grid, load_tolls, same_place,
+                     search)
 from view import overview_data, render, route_data
 
 GRID = load_grid()
 TOLLS = load_tolls()
 DAY = "public, s-maxage=86400"
 MAX_WAYPOINTS = 5
+
+
+def read_place(value):
+    """Tên có sẵn, hoặc "tên@vĩ độ,kinh độ" với địa chỉ người dùng nhập. Trả (tên, (vĩ độ, kinh độ))."""
+    if value in LOCATIONS:
+        return value, LOCATIONS[value]
+    name, _, spot = (value or "").rpartition("@")
+    lat, lon = map(float, spot.split(","))
+    if not name.strip() or len(name) > MAX_TEXT or not in_vietnam(lat, lon):
+        raise ValueError
+    return name.strip(), (lat, lon)
 
 
 def read_trip(query):
@@ -31,13 +44,13 @@ def read_trip(query):
             raise ValueError
         return value
 
-    waypoints = [pick(x, LOCATIONS) for x in query.get("via", [])]
+    waypoints = [read_place(x) for x in query.get("via", [])]
     if len(waypoints) > MAX_WAYPOINTS:
         raise ValueError
     opt = pick(one("opt", "TIME"), MODES.values())
     gentle = one("gentle") == "1"
     return {
-        "start": pick(one("start"), LOCATIONS), "end": pick(one("end"), LOCATIONS), "waypoints": waypoints,
+        "start": read_place(one("start")), "end": read_place(one("end")), "waypoints": waypoints,
         "car": pick(one("car"), VEHICLE_DB), "bat": percent("bat", 80, 10, 100), "opt": opt,
         "avoid_toll": one("avoid_toll") == "1", "avoid_highway": one("avoid_highway") == "1",
         "search_from": percent("search_from", 40, 20, 70), "safe": percent("safe", 20, 5, 50),
@@ -53,7 +66,7 @@ def answer(query):
         trip = read_trip(query)
     except (ValueError, TypeError):
         return 400, "Lựa chọn không hợp lệ. Bạn tải lại trang rồi thử lại.", "no-store"
-    if trip["start"] == trip["end"]:
+    if same_place(trip):
         return 422, SAME_PLACE, "no-store"
     route = search(GRID, TOLLS, trip)
     if not route:
