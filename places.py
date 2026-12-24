@@ -36,6 +36,7 @@ DISTRICT_DEG = 0.07                                     # khoảng 7 km mỗi ph
 HOUSE = re.compile(r"^(?:số\s+)?(\d+[a-z]?(?:/\d+[a-z]?)*)\s+(?!tháng|thang)(?=\D)", re.I)
 CITY = "Thành phố Hồ Chí Minh"
 EATERIES = ("restaurant", "cafe", "fast_food", "bar", "pub")
+SIGHTS = ("attraction", "water", "lake", "reservoir", "peak", "beach")
 
 _turn, _last = threading.Lock(), [0.0]
 
@@ -100,7 +101,7 @@ def from_photon(data):
         street = " ".join(filter(None, (p.get("housenumber"), p.get("street"))))
         area = [street, *(p.get(k) for k in ("locality", "district", "city", "county", "state"))]
         yield {"name": p.get("name") or street, "area": area, "lat": lat, "lon": lon, "house": (p.get("housenumber") or "").lower(),
-               "street": p.get("street") or "", "key": "shop" if p.get("osm_value") in EATERIES else p.get("osm_key"), "wide": p.get("type") in ("state", "county", "country")}
+               "street": p.get("street") or "", "key": {**dict.fromkeys(EATERIES, "shop"), **dict.fromkeys(SIGHTS, "natural")}.get(p.get("osm_value"), p.get("osm_key")), "wide": p.get("type") in ("state", "county", "country")}
 
 
 def from_nominatim(data):

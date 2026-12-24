@@ -133,7 +133,7 @@ class PlaceTest(unittest.TestCase):
     def test_lake_known_by_another_name(self):
         def spot(name, lat, key, value):
             return {"geometry": {"coordinates": [106.7, lat]}, "properties": {"name": name, "osm_key": key, "osm_value": value}}
-        rows = {"features": [spot("Hồ Hoàn Kiếm", 21.03, "natural", "water"), spot("Bún Chả Hồ Gươm", 10.77, "amenity", "restaurant"),
+        rows = {"features": [spot("Hồ Hoàn Kiếm", 21.03, "tourism", "attraction"), spot("Bún Chả Hồ Gươm", 10.77, "amenity", "restaurant"),
                              spot("Hồ Gươm Plaza", 20.98, "building", "yes")]}
         self.assertEqual(places.find_places("hồ gươm", lambda url, params: rows, near=(10.8, 106.7))[0]["name"], "Hồ Hoàn Kiếm")
 
